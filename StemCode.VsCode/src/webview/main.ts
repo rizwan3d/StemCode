@@ -138,6 +138,7 @@ let commandSuggestions = CHAT_COMMANDS;
         let historyIndex = -1;
         let historyDraft = '';
         const pendingRenders = new Map();
+        const streamStates = new WeakMap();
         let renderFrame = 0;
         let toastTimer = null;
         const queuedClientRequests = [];
@@ -890,14 +891,87 @@ let commandSuggestions = CHAT_COMMANDS;
 
             emptyState.hidden = true;
             const article = activeAssistantMessage;
-            article.dataset.text = (article.dataset.text || '') + chunk.text;
-            scheduleRender(article, () => {
-                const body = article.querySelector('.message-text');
-                if (body) {
-                    renderMarkdownText(body, article.dataset.text || '');
-                }
-            });
+            const stream = getStreamState(article);
+            stream.text += chunk.text;
+            scheduleRender(article, () => renderStreamingMarkdown(article));
             setProgressLabel('Writing');
+        }
+
+        // ---- Incremental streaming markdown ----------------------------------------------------
+        // Re-parsing the whole message every frame makes long replies O(n^2). Blocks never span a
+        // blank line outside a code fence, so everything before the last such line is final: render
+        // it once, then re-render only the tail on each frame.
+        function getStreamState(article) {
+            let state = streamStates.get(article);
+            if (!state) {
+                state = { text: article.dataset.text || '', frozenEnd: 0, scanPos: 0, fence: null, stableEnd: 0, root: null, frozenCount: 0 };
+                streamStates.set(article, state);
+            }
+            return state;
+        }
+
+        function advanceStableBoundary(state) {
+            const text = state.text;
+            const newline = getMarkdownNewline();
+            let lineEnd = text.indexOf(newline, state.scanPos);
+            while (lineEnd !== -1) {
+                const line = text.slice(state.scanPos, lineEnd);
+                if (state.fence) {
+                    if (line.trim().startsWith(state.fence)) {
+                        state.fence = null;
+                    }
+                } else if (line.trim().length === 0) {
+                    state.stableEnd = lineEnd + 1;
+                } else {
+                    const fence = getMarkdownFence(line);
+                    if (fence) {
+                        state.fence = fence.marker;
+                    }
+                }
+                state.scanPos = lineEnd + 1;
+                lineEnd = text.indexOf(newline, state.scanPos);
+            }
+        }
+
+        function renderStreamingMarkdown(article) {
+            const body = article.querySelector('.message-text');
+            const state = streamStates.get(article);
+            if (!body || !state) {
+                return;
+            }
+
+            if (!state.root || state.root.parentNode !== body) {
+                body.textContent = '';
+                state.root = document.createElement('div');
+                state.root.className = 'markdown-rendered';
+                body.appendChild(state.root);
+                state.frozenEnd = 0;
+                state.frozenCount = 0;
+            }
+
+            const root = state.root;
+            while (root.childNodes.length > state.frozenCount) {
+                root.removeChild(root.lastChild);
+            }
+
+            advanceStableBoundary(state);
+            if (state.stableEnd > state.frozenEnd) {
+                appendMarkdownBlocks(root, state.text.slice(state.frozenEnd, state.stableEnd));
+                state.frozenEnd = state.stableEnd;
+                state.frozenCount = root.childNodes.length;
+            }
+
+            appendMarkdownBlocks(root, state.text.slice(state.frozenEnd));
+            article.dataset.text = state.text;
+        }
+
+        function finalizeStreamingAssistant(article) {
+            const state = streamStates.get(article);
+            if (state) {
+                renderStreamingMarkdown(article);
+                streamStates.delete(article);
+            }
+            pendingRenders.delete(article);
         }
 
         function appendReasoningChunk(text) {
@@ -947,6 +1021,8 @@ let commandSuggestions = CHAT_COMMANDS;
                 article.classList.remove('streaming');
                 if (article.classList.contains('reasoning')) {
                     renderReasoning(article);
+                } else if (article.classList.contains('assistant')) {
+                    finalizeStreamingAssistant(article);
                 }
             });
             activeAssistantMessage = null;
@@ -1461,7 +1537,6 @@ let commandSuggestions = CHAT_COMMANDS;
                     drainPromptQueue();
                 }
             } else if (message.command === 'setToolCall') {
-                flushPendingRendersNow();
                 setToolCall(message.toolCall);
             } else if (message.command === 'clearToolCalls') {
                 toolCalls.clear();
@@ -2580,11 +2655,21 @@ let commandSuggestions = CHAT_COMMANDS;
             if (typeof toolCall.rawInput === 'undefined') {
                 merged.rawInput = current.rawInput;
             }
-            toolCalls.set(toolCall.toolCallId, merged);
+            const toolCallId = toolCall.toolCallId;
+            toolCalls.set(toolCallId, merged);
             trackAgentThreads(merged);
-            renderToolMessage(merged);
-            renderAgentThreads();
-            updateStatusRail();
+            if (!toolMessageElements.has(toolCallId)) {
+                // A new card must land after any text streamed so far, so render it now.
+                flushPendingRendersNow();
+                renderToolMessage(merged);
+            } else {
+                // Updates to an existing card (streamed output, status) coalesce to one render per frame.
+                scheduleRender('tool:' + toolCallId, () => renderToolMessage(toolCalls.get(toolCallId)));
+            }
+            scheduleRender('agentThreads', () => {
+                renderAgentThreads();
+                updateStatusRail();
+            });
         }
 
         function renderTools() {
@@ -2598,13 +2683,14 @@ let commandSuggestions = CHAT_COMMANDS;
                 return;
             }
 
-            if (activeReasoningMessage) {
-                finalizeReasoning(activeReasoningMessage);
-            }
-            activeReasoningMessage = null;
-            activeAssistantMessage = null;
             let article = toolMessageElements.get(call.toolCallId);
             if (!article) {
+                // A new card ends the current text/reasoning run; later chunks start a fresh message below it.
+                if (activeReasoningMessage) {
+                    finalizeReasoning(activeReasoningMessage);
+                }
+                activeReasoningMessage = null;
+                activeAssistantMessage = null;
                 article = appendMessage('', 'tool');
                 toolMessageElements.set(call.toolCallId, article);
             }

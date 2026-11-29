@@ -370,6 +370,15 @@ kbd {
     min-width: 0;
 }
 
+/* Long sessions accumulate thousands of nodes (highlighted tool output, diffs). Let the browser
+   skip layout and paint for cards scrolled out of view. Assistant cards are excluded because their
+   hover actions overflow the card and would be clipped. */
+.message-card.tool:not(.pending):not(.in_progress),
+.message-card.reasoning:not(.streaming) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 48px;
+}
+
 .message-text {
     min-width: 0;
     overflow-wrap: anywhere;

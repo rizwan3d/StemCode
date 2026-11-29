@@ -232,6 +232,26 @@ describe('chat webview', function () {
         assert.strictEqual(h.lastPosted('openInEditor')?.language, 'typescript');
     });
 
+    it('renders streamed markdown frame by frame exactly like a one-shot render', async () => {
+        const text = 'Intro paragraph.\n\n- one\n- two\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> quoted\n\nTail **bold**';
+        // Split mid-line, mid-fence and right on the blank line inside the fence.
+        const chunks = [];
+        for (let index = 0; index < text.length; index += 7) {
+            chunks.push(text.slice(index, index + 7));
+        }
+        for (const chunk of chunks) {
+            h.send({ command: 'appendMessageChunk', chunk: { sessionId: 's1', role: 'assistant', text: chunk } });
+            await h.frame();
+        }
+        const streamed = h.$('.message-card.assistant .message-text').innerHTML;
+
+        h.send({ command: 'appendMessage', role: 'assistant', text });
+        const cards = h.$$('.message-card.assistant');
+        assert.strictEqual(cards.length, 2);
+        assert.strictEqual(streamed, cards[1].querySelector('.message-text')?.innerHTML);
+        assert.strictEqual((cards[0] as HTMLElement).dataset.text, text, 'copy action sees the full text');
+    });
+
     it('links real file references but not abbreviations', async () => {
         h.send({ command: 'appendMessage', role: 'assistant', text: 'See src/app/main.ts:12 and README.md, e.g. Node.js docs.' });
         const links = h.$$('.message-card.assistant a.file-link');
@@ -252,7 +272,7 @@ describe('chat webview', function () {
         assert.strictEqual(h.$('.message-card.reasoning .inline-call-title').textContent, 'Thought process');
     });
 
-    it('shows tool calls as compact rows that update in place', () => {
+    it('shows tool calls as compact rows that update in place', async () => {
         h.send({ command: 'setSessionInfo', sessionInfo, workingDirectory: '/repo' });
         h.send({ command: 'setToolCall', toolCall: { sessionId: 's1', toolCallId: 't1', title: 'shell', kind: 'execute', status: 'in_progress', rawInput: { command: 'npm test' } } });
         let row = h.$('.message-card.tool');
@@ -261,6 +281,7 @@ describe('chat webview', function () {
         assert.ok(row.querySelector('.status-spinner'));
 
         h.send({ command: 'setToolCall', toolCall: { sessionId: 's1', toolCallId: 't1', status: 'completed', content: ['ok: 12 passing'] } });
+        await h.frame();
         assert.strictEqual(h.$$('.message-card.tool').length, 1);
         row = h.$('.message-card.tool');
         assert.ok(row.querySelector('.status-check'));
