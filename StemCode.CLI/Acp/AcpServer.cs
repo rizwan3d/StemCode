@@ -395,13 +395,13 @@ internal sealed class AcpServer : IAsyncDisposable
         }
         catch (Exception exception)
         {
+            // Clients only receive the message, so keep the full trace on stderr
+            // (the VS Code extension forwards it to its output channel).
+            string failedMethod = TryGetString(root, "method", out string name) ? name : "unknown";
+            _error.WriteLine($"StemCode ACP request error ({failedMethod}): {exception}");
             if (hasId)
             {
                 await SendErrorAsync(responseId, JsonRpcInternalError, exception.Message, cancellationToken);
-            }
-            else
-            {
-                _error.WriteLine($"StemCode ACP request error: {exception.Message}");
             }
         }
     }
