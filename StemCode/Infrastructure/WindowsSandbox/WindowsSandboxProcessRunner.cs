@@ -160,7 +160,9 @@ internal static class WindowsSandboxProcessRunner
         try
         {
             string sandboxGroupSid = SandboxGroupSids()[0];
+            long aclStart = Stopwatch.GetTimestamp();
             PrepareAcls(context, capabilitySids, workspaceSid, sandboxGroupSid, paths, temporaryAces, cancellationToken);
+            WindowsSandboxLog.Write(context.StemCodeHome, $"acls prepared: elapsed_ms={(long)Stopwatch.GetElapsedTime(aclStart).TotalMilliseconds}, temporary_aces={temporaryAces.Count}");
             cancellationToken.ThrowIfCancellationRequested();
             request = MaterializeExternalExecutableIfNeeded(request, context);
             ProcessExecutionResult result = await ExecuteWithStartupRetryAsync(
@@ -1306,11 +1308,14 @@ internal static class WindowsSandboxProcessRunner
         FileSystemRights readExecute = FileSystemRights.ReadAndExecute | FileSystemRights.ListDirectory;
         cancellationToken.ThrowIfCancellationRequested();
         WindowsSandboxAcl.AllowNulDevice(capabilitySids.Readonly);
-        PrepareRuntimeProfileAcls(context.StemCodeHome, capabilitySids, sandboxGroupSid, temporaryAces);
+        // Persistent grants: adding an inheritable ACE to a directory makes Windows re-propagate
+        // inheritance through the entire subtree, and revoking it walks the tree again. Doing that
+        // per command cost tens of seconds on real workspaces (node_modules, bin/obj). These ACEs
+        // only name StemCode's sandbox identities and are idempotent (AddAllowAce skips an existing
+        // equivalent rule), so they are applied once and kept instead of revoked after each command.
+        PrepareRuntimeProfileAcls(context.StemCodeHome, capabilitySids, sandboxGroupSid);
         WindowsSandboxAcl.AddAllowAce(context.CommandCwd, sandboxGroupSid, readExecute);
         WindowsSandboxAcl.AddAllowAce(context.CommandCwd, capabilitySids.Readonly, readExecute);
-        temporaryAces.Add((context.CommandCwd, sandboxGroupSid, readExecute, AccessControlType.Allow));
-        temporaryAces.Add((context.CommandCwd, capabilitySids.Readonly, readExecute, AccessControlType.Allow));
         // Grant explicit read/execute to platform default system directories.
         // These are already readable by Everyone/Users - the explicit ACEs are
         // defense-in-depth for restricted tokens that strip inherited group memberships.
@@ -1365,16 +1370,25 @@ internal static class WindowsSandboxProcessRunner
         {
             cancellationToken.ThrowIfCancellationRequested();
             FileSystemRights writeRights = FileSystemRights.Modify | FileSystemRights.ReadAndExecute;
-            string sid = string.Equals(
+            bool isCommandCwd = string.Equals(
                 WindowsCapabilitySidStore.CanonicalPathKey(path),
                 WindowsCapabilitySidStore.CanonicalPathKey(context.CommandCwd),
-                StringComparison.OrdinalIgnoreCase)
+                StringComparison.OrdinalIgnoreCase);
+            string sid = isCommandCwd
                 ? workspaceSid
                 : capabilitySids.Workspace;
             WindowsSandboxAcl.AddAllowAce(path, sandboxGroupSid, writeRights);
             WindowsSandboxAcl.AddAllowAce(path, sid, writeRights);
-            temporaryAces.Add((path, sandboxGroupSid, writeRights, AccessControlType.Allow));
-            temporaryAces.Add((path, sid, writeRights, AccessControlType.Allow));
+
+            // The command cwd is bound to its own per-directory workspace SID, which only tokens
+            // created for that same cwd carry, so keeping it does not let other workspaces write
+            // here. Roots granted to the shared Workspace capability SID stay temporary to
+            // preserve cross-workspace isolation.
+            if (!isCommandCwd)
+            {
+                temporaryAces.Add((path, sandboxGroupSid, writeRights, AccessControlType.Allow));
+                temporaryAces.Add((path, sid, writeRights, AccessControlType.Allow));
+            }
         }
 
         foreach (string path in paths.Deny)
@@ -1444,8 +1458,7 @@ internal static class WindowsSandboxProcessRunner
     private static void PrepareRuntimeProfileAcls(
         string stemCodeHome,
         WindowsCapabilitySids capabilitySids,
-        string sandboxGroupSid,
-        List<(string Path, string Sid, FileSystemRights Rights, AccessControlType Type)> temporaryAces)
+        string sandboxGroupSid)
     {
         WindowsSandboxRuntimeLayout layout = EnsureSandboxRuntimeLayout(stemCodeHome);
         string sandboxDir = WindowsSandboxPaths.SandboxDir(stemCodeHome);
@@ -1480,7 +1493,6 @@ internal static class WindowsSandboxProcessRunner
             foreach (string sid in sids)
             {
                 WindowsSandboxAcl.AddAllowAce(path, sid, rights);
-                temporaryAces.Add((path, sid, rights, AccessControlType.Allow));
             }
         }
 
@@ -1490,7 +1502,6 @@ internal static class WindowsSandboxProcessRunner
             foreach (string sid in sids)
             {
                 WindowsSandboxAcl.AddAllowAce(filePath, sid, fileReadRights);
-                temporaryAces.Add((filePath, sid, fileReadRights, AccessControlType.Allow));
             }
         }
     }
