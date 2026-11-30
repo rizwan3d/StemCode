@@ -165,7 +165,7 @@ internal sealed class ConversationProviderHttpExecutor : IConversationProviderHt
                         await _delayAsync(retryDelay, cancellationToken);
                         continue;
                     }
-                    ThrowConversationRequestFailed(response.StatusCode, responseBody);
+                    ThrowConversationRequestFailed(providerKind, response, responseBody);
                 } // using (response)
             }
 
@@ -355,23 +355,19 @@ internal sealed class ConversationProviderHttpExecutor : IConversationProviderHt
         }
     }
 
-    private static void ThrowConversationRequestFailed(
-        HttpStatusCode statusCode,
+    private void ThrowConversationRequestFailed(
+        ProviderKind providerKind,
+        HttpResponseMessage response,
         string responseBody)
     {
-        string detail = string.IsNullOrWhiteSpace(responseBody)
-            ? $"Provider returned HTTP {(int)statusCode}."
-            : $"Provider returned HTTP {(int)statusCode}: {Truncate(responseBody.Trim(), 200)}";
-
         throw new ConversationProviderException(
-            $"Unable to complete the conversation request. {detail}");
-    }
-
-    private static string Truncate(string value, int maxLength)
-    {
-        return value.Length <= maxLength
-            ? value
-            : value[..Math.Max(0, maxLength - 3)] + "...";
+            ProviderErrorMessageFormatter.FormatHttpFailure(
+                providerKind,
+                response.StatusCode,
+                responseBody,
+                ProviderRateLimitInfo.FromHeaders(
+                    response.Headers,
+                    _timeProvider.GetUtcNow())));
     }
 
     private void LogDebugApiRequest(

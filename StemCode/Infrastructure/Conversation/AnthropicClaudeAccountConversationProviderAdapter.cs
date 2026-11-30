@@ -71,7 +71,7 @@ internal sealed class AnthropicClaudeAccountConversationProviderAdapter : IConve
         {
             string detail = FirstNonEmpty(result.StandardError, result.StandardOutput);
             throw new ConversationProviderException(
-                "Claude Code failed to complete the request." + FormatDetail(detail));
+                ProviderErrorMessageFormatter.FormatProcessFailure("Claude Code", detail));
         }
 
         return ParseResult(result.StandardOutput);
@@ -206,8 +206,9 @@ internal sealed class AnthropicClaudeAccountConversationProviderAdapter : IConve
                 isError.ValueKind == JsonValueKind.True)
             {
                 throw new ConversationProviderException(
-                    "Claude Code returned an error: " +
-                    (TryGetString(root, "result") ?? "Unknown error."));
+                    ProviderErrorMessageFormatter.FormatProcessFailure(
+                        "Claude Code",
+                        root.GetRawText()));
             }
 
             JsonElement bridgeResult;
@@ -380,20 +381,6 @@ internal sealed class AnthropicClaudeAccountConversationProviderAdapter : IConve
     private static string FirstNonEmpty(string first, string second)
     {
         return !string.IsNullOrWhiteSpace(first) ? first.Trim() : second.Trim();
-    }
-
-    private static string FormatDetail(string detail)
-    {
-        if (string.IsNullOrWhiteSpace(detail))
-        {
-            return string.Empty;
-        }
-
-        const int maxLength = 500;
-        string truncated = detail.Length <= maxLength
-            ? detail
-            : detail[..(maxLength - 3)] + "...";
-        return $" Claude Code reported: {truncated}";
     }
 }
 

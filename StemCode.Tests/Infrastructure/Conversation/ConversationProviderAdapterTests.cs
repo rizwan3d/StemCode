@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using StemCode.Application.Exceptions;
 using StemCode.Application.Models;
 using StemCode.Application.Abstractions;
 using StemCode.Domain.Models;
@@ -153,6 +154,117 @@ public sealed class ConversationProviderAdapterTests
         response.CompletionTokens.Should().Be(5);
         response.CachedPromptTokens.Should().Be(3);
         processRunner.VerifyAll();
+    }
+
+    [Fact]
+    public async Task AnthropicClaudeAccountAdapter_Should_ExplainStopSequenceWithoutDumpingCliMetadata()
+    {
+        Mock<IProcessRunner> processRunner = new(MockBehavior.Strict);
+        processRunner
+            .Setup(runner => runner.RunAsync(
+                It.IsAny<ProcessExecutionRequest>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, """
+                {
+                  "duration_api_ms": 0,
+                  "stop_reason": "stop_sequence",
+                  "session_id": "14f4e6c0-6cef-43cf-b292-6199ccf6f95e",
+                  "total_cost_usd": 0,
+                  "usage": { "input_tokens": 0, "output_tokens": 0 }
+                }
+                """, string.Empty));
+        AnthropicClaudeAccountConversationProviderAdapter sut = new(processRunner.Object);
+
+        Func<Task> action = async () => await sut.SendAsync(
+            CreateRequest(ProviderKind.AnthropicClaudeAccount, modelId: "sonnet"),
+            CancellationToken.None);
+
+        ConversationProviderException exception = (await action.Should()
+            .ThrowAsync<ConversationProviderException>()).Which;
+        exception.Message.Should().Be(
+            "Claude Code failed to complete the request: The provider stopped before generating a response " +
+            "(stop reason: stop_sequence). Try again; if this continues, start a new session or select another model.");
+        exception.Message.Should().NotContain("session_id");
+        exception.Message.Should().NotContain("usage");
+        processRunner.VerifyAll();
+    }
+
+    [Theory]
+    [InlineData(
+        ProviderKind.OpenAi,
+        "OpenAI request failed (HTTP 401): Incorrect API key. (code: invalid_api_key)")]
+    [InlineData(
+        ProviderKind.DeepSeek,
+        "DeepSeek request failed (HTTP 401): Authentication failed (code: invalid_request_error)")]
+    public async Task ExecuteAsync_Should_ExtractStructuredProviderErrors(
+        ProviderKind providerKind,
+        string expectedMessage)
+    {
+        string responseBody = providerKind == ProviderKind.OpenAi
+            ? """{"error":{"message":"Incorrect API key.","type":"invalid_request_error","code":"invalid_api_key"}}"""
+            : """{"error":{"message":"Authentication failed","type":"invalid_request_error"},"request_id":"secret-metadata"}""";
+        SequenceHandler handler = new(CreateResponse(HttpStatusCode.Unauthorized, responseBody));
+        ConversationProviderHttpExecutor executor = new(
+            new HttpClient(handler),
+            NullLogger.Instance,
+            (_, _) => Task.CompletedTask,
+            () => 0d);
+
+        Func<Task> action = async () => await executor.ExecuteAsync(
+            providerKind,
+            () => new HttpRequestMessage(HttpMethod.Post, "https://example.test/v1/chat/completions"),
+            CancellationToken.None);
+
+        ConversationProviderException exception = (await action.Should()
+            .ThrowAsync<ConversationProviderException>()).Which;
+        exception.Message.Should().Be(expectedMessage);
+        exception.Message.Should().NotContain("request_id");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_Should_IncludeRetryTimeWhenRateLimitIsReached()
+    {
+        HttpResponseMessage[] responses = Enumerable.Range(0, 11)
+            .Select(_ =>
+            {
+                HttpResponseMessage response = CreateResponse(
+                    HttpStatusCode.TooManyRequests,
+                    """{"error":{"message":"Request rate limit exceeded.","type":"rate_limit_error"}}""");
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(90));
+                return response;
+            })
+            .ToArray();
+        SequenceHandler handler = new(responses);
+        ConversationProviderHttpExecutor executor = new(
+            new HttpClient(handler),
+            NullLogger.Instance,
+            (_, _) => Task.CompletedTask,
+            () => 0d);
+
+        Func<Task> action = async () => await executor.ExecuteAsync(
+            ProviderKind.OpenAi,
+            () => new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions"),
+            CancellationToken.None);
+
+        ConversationProviderException exception = (await action.Should()
+            .ThrowAsync<ConversationProviderException>()).Which;
+        exception.Message.Should().Be(
+            "OpenAI request failed (HTTP 429): Request rate limit exceeded. (code: rate_limit_error). " +
+            "Retry after 1 minute 30 seconds.");
+    }
+
+    [Fact]
+    public void ProviderRateLimitInfo_Should_ReadOpenAiCompatibleResetDurationHeaders()
+    {
+        using HttpResponseMessage response = new(HttpStatusCode.TooManyRequests);
+        response.Headers.Add("x-ratelimit-reset-requests", "2s");
+        response.Headers.Add("x-ratelimit-reset-tokens", "1m30s");
+        DateTimeOffset now = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+
+        ProviderRateLimitInfo info = ProviderRateLimitInfo.FromHeaders(response.Headers, now);
+
+        info.RetryAfter.Should().Be(TimeSpan.FromSeconds(90));
+        info.ResetsAt.Should().Be(now.AddSeconds(90));
     }
 
     [Fact]
