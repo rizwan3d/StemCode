@@ -8,39 +8,12 @@ namespace StemCode.Application.Tools;
 internal sealed class ComputerScreenTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerScreen;
-    public string Description => "Inspect the primary Windows desktop or capture a temporary local screenshot. Requires explicit desktop access and approval. The result contains metadata, not image pixels.";
+    public string Description => "Inspect the foreground Windows application to obtain a window_id, or capture that exact window as an image for the active conversation. Requires individual consent. Screenshots may be sent to the configured provider; never capture sensitive information.";
     public string PermissionRequirements => """
         {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
         """;
     public string Schema => """
-        {"type":"object","properties":{"action":{"type":"string","enum":["inspect","screenshot"]}},"required":["action"],"additionalProperties":false}
-        """;
-
-    public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
-        => ComputerDesktopToolSupport.ExecuteAsync(context, desktop, accessSettings, cancellationToken, arguments =>
-        {
-            string action = ComputerDesktopToolSupport.ReadString(arguments, "action");
-            if (arguments.EnumerateObject().Count() != 1 || action is not ("inspect" or "screenshot"))
-                throw new ArgumentException("Expected only action: inspect or screenshot.");
-            return new ComputerDesktopRequest(action);
-        });
-}
-
-internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
-{
-    public string Name => AgentToolNames.ComputerInput;
-    public string Description => "Move or click the pointer, press a navigation key, or type short plain text on the primary Windows desktop. Requires explicit desktop access and approval. Never type credentials or interact with unrelated applications.";
-    public string PermissionRequirements => """
-        {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
-        """;
-    public string Schema => """
-        {"type":"object","properties":{
-          "action":{"type":"string","enum":["move","click","key","type"]},
-          "x":{"type":"integer","minimum":0,"maximum":8191},
-          "y":{"type":"integer","minimum":0,"maximum":8191},
-          "key":{"type":"string","enum":["enter","escape","tab","backspace","delete","left","right","up","down","home","end","page_up","page_down","space"]},
-          "text":{"type":"string","minLength":1,"maxLength":256}
-        },"required":["action"],"additionalProperties":false}
+        {"type":"object","properties":{"action":{"type":"string","enum":["inspect","screenshot"]},"window_id":{"type":"string","description":"Required for screenshot; copy the exact window_id from inspect."}},"required":["action"],"additionalProperties":false}
         """;
 
     public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
@@ -49,36 +22,81 @@ internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComput
     internal static ComputerDesktopRequest Parse(JsonElement arguments)
     {
         string action = ComputerDesktopToolSupport.ReadString(arguments, "action");
+        return action switch
+        {
+            "inspect" when arguments.EnumerateObject().Count() == 1 => new ComputerDesktopRequest(action),
+            "screenshot" when arguments.EnumerateObject().Count() == 2 =>
+                new ComputerDesktopRequest(action, WindowId: ComputerDesktopToolSupport.ReadWindowId(arguments)),
+            _ => throw new ArgumentException("Inspect requires only action; screenshot requires action and window_id.")
+        };
+    }
+}
+
+internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
+{
+    public string Name => AgentToolNames.ComputerInput;
+    public string Description => "Perform one approved action in the exact foreground window identified by computer_screen. Coordinates are physical pixels relative to its upper-left corner. Supports movement, left/right/double click, bounded scrolling, navigation keys and short plain text. Inspect again after changes. Never type credentials or operate unrelated or sensitive applications.";
+    public string PermissionRequirements => """
+        {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
+        """;
+    public string Schema => """
+        {"type":"object","properties":{
+          "action":{"type":"string","enum":["move","click","right_click","double_click","scroll","key","type"]},
+          "window_id":{"type":"string","description":"Exact window identifier from computer_screen inspect."},
+          "x":{"type":"integer","minimum":0,"maximum":8191},
+          "y":{"type":"integer","minimum":0,"maximum":8191},
+          "direction":{"type":"string","enum":["up","down","left","right"]},
+          "amount":{"type":"integer","minimum":1,"maximum":10},
+          "key":{"type":"string","enum":["enter","escape","tab","backspace","delete","left","right","up","down","home","end","page_up","page_down","space"]},
+          "text":{"type":"string","minLength":1,"maxLength":256}
+        },"required":["action","window_id"],"additionalProperties":false}
+        """;
+
+    public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
+        => ComputerDesktopToolSupport.ExecuteAsync(context, desktop, accessSettings, cancellationToken, Parse);
+
+    internal static ComputerDesktopRequest Parse(JsonElement arguments)
+    {
+        string action = ComputerDesktopToolSupport.ReadString(arguments, "action");
+        string windowId = ComputerDesktopToolSupport.ReadWindowId(arguments);
         int count = arguments.EnumerateObject().Count();
         switch (action)
         {
             case "move":
             case "click":
-                if (count != 3)
-                    throw new ArgumentException("Pointer actions require exactly action, x and y.");
-                return new ComputerDesktopRequest(action, ReadCoordinate(arguments, "x"), ReadCoordinate(arguments, "y"));
+            case "right_click":
+            case "double_click":
+                if (count != 4)
+                    throw new ArgumentException("Pointer actions require action, window_id, x and y.");
+                return new ComputerDesktopRequest(action, ReadInt(arguments, "x", 0, 8191), ReadInt(arguments, "y", 0, 8191), WindowId: windowId);
+            case "scroll":
+                string direction = ComputerDesktopToolSupport.ReadString(arguments, "direction");
+                if (count != 6 || direction is not ("up" or "down" or "left" or "right"))
+                    throw new ArgumentException("Scroll requires action, window_id, x, y, direction and amount.");
+                return new ComputerDesktopRequest(action, ReadInt(arguments, "x", 0, 8191), ReadInt(arguments, "y", 0, 8191),
+                    WindowId: windowId, Direction: direction, Amount: ReadInt(arguments, "amount", 1, 10));
             case "key":
                 string key = ComputerDesktopToolSupport.ReadString(arguments, "key");
-                if (count != 2 || key is not ("enter" or "escape" or "tab" or "backspace" or "delete" or "left" or "right" or "up" or "down" or "home" or "end" or "page_up" or "page_down" or "space"))
+                if (count != 3 || key is not ("enter" or "escape" or "tab" or "backspace" or "delete" or "left" or "right" or "up" or "down" or "home" or "end" or "page_up" or "page_down" or "space"))
                     throw new ArgumentException("Expected one supported navigation key.");
-                return new ComputerDesktopRequest(action, Key: key);
+                return new ComputerDesktopRequest(action, Key: key, WindowId: windowId);
             case "type":
                 string value = ComputerDesktopToolSupport.ReadString(arguments, "text");
-                if (count != 2 || value.Length > 256 || value.Any(char.IsControl))
+                if (count != 3 || value.Length > 256 || value.Any(char.IsControl))
                     throw new ArgumentException("Text must contain 1 to 256 characters without control characters.");
-                return new ComputerDesktopRequest(action, Text: value);
+                return new ComputerDesktopRequest(action, Text: value, WindowId: windowId);
             default:
                 throw new ArgumentException("Unknown computer input action.");
         }
     }
 
-    private static int ReadCoordinate(JsonElement arguments, string name)
+    private static int ReadInt(JsonElement arguments, string name, int min, int max)
     {
         if (!arguments.TryGetProperty(name, out JsonElement value) ||
-            value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int coordinate) ||
-            coordinate is < 0 or > 8191)
-            throw new ArgumentException($"'{name}' must be an integer between 0 and 8191.");
-        return coordinate;
+            value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int result) ||
+            result < min || result > max)
+            throw new ArgumentException($"'{name}' must be an integer between {min} and {max}.");
+        return result;
     }
 }
 
@@ -98,6 +116,17 @@ internal static class ComputerDesktopToolSupport
         return text;
     }
 
+    internal static string ReadWindowId(JsonElement arguments)
+    {
+        string value = ReadString(arguments, "window_id");
+        string[] parts = value.Split(':');
+        if (parts.Length != 2 || value.Length > 40 || !parts.All(part => part.Length > 0 && part.All(char.IsAsciiDigit)) ||
+            !uint.TryParse(parts[0], out uint pid) || pid == 0 ||
+            !ulong.TryParse(parts[1], out ulong handle) || handle == 0)
+            throw new ArgumentException("Use the exact window_id returned by inspect.");
+        return value;
+    }
+
     internal static async Task<ToolResult> ExecuteAsync(
         ToolExecutionContext context, IComputerDesktopService desktop, IComputerAccessSettings? accessSettings, CancellationToken cancellationToken,
         Func<JsonElement, ComputerDesktopRequest> parse)
@@ -105,6 +134,10 @@ internal static class ComputerDesktopToolSupport
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
+            // Reject duplicate names rather than letting the last value silently replace an approved argument.
+            var names = context.Arguments.EnumerateObject().Select(property => property.Name).ToArray();
+            if (names.Distinct(StringComparer.Ordinal).Count() != names.Length)
+                throw new ArgumentException("Duplicate argument names are not allowed.");
             ComputerDesktopRequest request = parse(context.Arguments);
             if (context.ExecutionPhase == ConversationExecutionPhase.Planning ||
                 context.Session.AgentProfile.PermissionIntent.EditMode == AgentProfileEditMode.ReadOnly)
@@ -114,27 +147,29 @@ internal static class ComputerDesktopToolSupport
                 return ToolResultFactory.PermissionDenied("computer_disabled", "Desktop access is disabled. Use /computer enable project or /computer enable global.");
 
             ComputerDesktopResult result = await desktop.ExecuteAsync(request, cancellationToken);
-            if (result.ScreenshotPath is not null)
-                context.Session.RegisterTemporaryArtifact(result.ScreenshotPath, TemporaryArtifactRetention.Turn);
 
-            // Explicit JSON writing keeps the tool compatible with native compilation.
             using MemoryStream stream = new();
             using (Utf8JsonWriter writer = new(stream))
             {
                 writer.WriteStartObject();
                 writer.WriteString("action", result.Action);
+                writer.WriteString("window_id", result.WindowId);
+                writer.WriteString("window_title", result.WindowTitle);
+                writer.WriteString("application", result.Application);
                 writer.WriteNumber("width", result.Width);
                 writer.WriteNumber("height", result.Height);
                 writer.WriteNumber("cursor_x", result.CursorX);
                 writer.WriteNumber("cursor_y", result.CursorY);
-                if (result.ScreenshotPath is not null)
-                    writer.WriteString("screenshot_path", result.ScreenshotPath);
+                writer.WriteBoolean("image_attached", result.ScreenshotPng is not null);
                 writer.WriteEndObject();
             }
-            string message = result.ScreenshotPath is null
-                ? $"Computer action '{result.Action}' completed."
-                : $"Temporary desktop screenshot: {result.ScreenshotPath}";
-            return ToolResult.Success(message, System.Text.Encoding.UTF8.GetString(stream.ToArray()));
+            ConversationAttachment? image = result.ScreenshotPng is null ? null :
+                new ConversationAttachment("computer-window.png", "image/png", Convert.ToBase64String(result.ScreenshotPng));
+            return new ToolResult(ToolResultStatus.Success, $"Computer action '{result.Action}' completed.",
+                System.Text.Encoding.UTF8.GetString(stream.ToArray()))
+            {
+                EphemeralImage = image
+            };
         }
         catch (ArgumentException ex)
         {

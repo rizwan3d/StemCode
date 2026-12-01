@@ -26,7 +26,8 @@ internal sealed class SelectionPermissionApprovalPrompt : IPermissionApprovalPro
                     new SelectionPromptOption<PermissionApprovalChoice>("Deny once", PermissionApprovalChoice.DenyOnce, "Do not access the desktop."),
                     new SelectionPromptOption<PermissionApprovalChoice>("Allow once", PermissionApprovalChoice.AllowOnce, "Run only this desktop action.")
                 ],
-                PermissionRequestDisplayFormatter.BuildPromptDescription(request),
+                PermissionRequestDisplayFormatter.BuildPromptDescription(request) +
+                    "\n\nSwitch back to the intended window within three seconds after approval. Screenshots are sent as images to the configured provider. Do not approve sensitive screens or credentials.",
                 DefaultIndex: 0,
                 AllowCancellation: true,
                 AutoSelectAfter: null), cancellationToken);

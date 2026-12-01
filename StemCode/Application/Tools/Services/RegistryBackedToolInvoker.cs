@@ -395,7 +395,8 @@ internal sealed class RegistryBackedToolInvoker : IToolInvoker
             return true;
         }
 
-        return toolName is AgentToolNames.ApplyPatch or
+        return toolName is AgentToolNames.ComputerInput or
+            AgentToolNames.ApplyPatch or
             AgentToolNames.FileWrite or
             AgentToolNames.InsertContent or
             AgentToolNames.FileDelete or
