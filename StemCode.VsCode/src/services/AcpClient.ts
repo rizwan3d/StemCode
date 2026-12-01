@@ -1,9 +1,12 @@
 import { EventEmitter } from 'events';
 import { AcpMessage, AcpRequest, AcpResponse, AcpNotification } from '../types/acp';
 import { LogService } from './LogService';
+import { StringDecoder } from 'string_decoder';
 
 export class AcpClient extends EventEmitter {
     private buffer = '';
+    private scanOffset = 0;
+    private readonly decoder = new StringDecoder('utf8');
     private requestId = 0;
     private pendingRequests: Map<number | string, { resolve: (res: any) => void; reject: (err: any) => void }> = new Map();
     private logService: LogService;
@@ -14,17 +17,19 @@ export class AcpClient extends EventEmitter {
     }
 
     public handleData(data: Buffer | string) {
-        this.buffer += data.toString();
+        this.buffer += typeof data === 'string' ? data : this.decoder.write(data);
         
         let newlineIndex;
-        while ((newlineIndex = this.buffer.indexOf('\n')) !== -1) {
+        while ((newlineIndex = this.buffer.indexOf('\n', this.scanOffset)) !== -1) {
             const line = this.buffer.slice(0, newlineIndex).trim();
             this.buffer = this.buffer.slice(newlineIndex + 1);
+            this.scanOffset = 0;
             
             if (line) {
                 this.parseMessage(line);
             }
         }
+        this.scanOffset = this.buffer.length;
     }
 
     private parseMessage(line: string) {

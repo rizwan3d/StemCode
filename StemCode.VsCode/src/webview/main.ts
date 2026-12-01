@@ -115,6 +115,7 @@ let commandSuggestions = CHAT_COMMANDS;
         let activeSuggestionIndex = 0;
         let fileMentionQuery = null;
         let fileMentionResults = [];
+        let fileMentionTimer = null;
         let activeAssistantMessage = null;
         let activeReasoningMessage = null;
         let activeView = 'chat';
@@ -146,6 +147,8 @@ let commandSuggestions = CHAT_COMMANDS;
         const toolCalls = new Map();
         const toolMessageElements = new Map();
         const agentThreads = new Map();
+        const MAX_TRANSCRIPT_CARDS = 200;
+        const MAX_RETAINED_TOOL_CALLS = 200;
         const fallbackProfiles = [
             { name: 'build', mode: 'primary', description: 'Default coding agent profile' },
             { name: 'plan', mode: 'primary', description: 'Read-only planning profile' },
@@ -294,6 +297,7 @@ let commandSuggestions = CHAT_COMMANDS;
 
             article.dataset.text = text;
             messagesDiv.appendChild(article);
+            pruneTranscript();
             if (role === 'user') {
                 scrollToBottom(true);
             }
@@ -301,6 +305,28 @@ let commandSuggestions = CHAT_COMMANDS;
             scrollToBottom();
             updateStatusRail();
             return article;
+        }
+
+        function pruneTranscript() {
+            const cards = Array.from(messagesDiv.querySelectorAll('.message-card')) as HTMLElement[];
+            let excess = cards.length - MAX_TRANSCRIPT_CARDS;
+            for (const card of cards) {
+                if (excess <= 0) {
+                    break;
+                }
+                if (card === activeAssistantMessage || card === activeReasoningMessage || card.classList.contains('streaming') ||
+                    (card.classList.contains('permission') && card.classList.contains('pending'))) {
+                    continue;
+                }
+
+                const toolCallId = card.dataset.toolCallId;
+                if (toolCallId) {
+                    removeToolState(toolCallId);
+                }
+                pendingRenders.delete(card);
+                card.remove();
+                excess -= 1;
+            }
         }
 
         function classifySystemMessage(text) {
@@ -935,6 +961,10 @@ let commandSuggestions = CHAT_COMMANDS;
 
         function renderStreamingMarkdown(article) {
             const body = article.querySelector('.message-text');
+            renderStreamingMarkdownInto(article, body);
+        }
+
+        function renderStreamingMarkdownInto(article, body) {
             const state = streamStates.get(article);
             if (!body || !state) {
                 return;
@@ -986,7 +1016,8 @@ let commandSuggestions = CHAT_COMMANDS;
 
             emptyState.hidden = true;
             const article = activeReasoningMessage;
-            article.dataset.text = (article.dataset.text || '') + text;
+            const stream = getStreamState(article);
+            stream.text += text;
             scheduleRender(article, () => renderReasoning(article));
             setProgressLabel('Thinking');
         }
@@ -994,6 +1025,22 @@ let commandSuggestions = CHAT_COMMANDS;
         function renderReasoning(article) {
             const body = article.querySelector('.message-text');
             if (!body) {
+                return;
+            }
+
+            if (article.classList.contains('streaming')) {
+                let details = body.querySelector('.thinking-details');
+                if (!details) {
+                    body.textContent = '';
+                    body.appendChild(createReasoningDetails('', false, true));
+                    details = body.querySelector('.thinking-details');
+                }
+                const markdown = details?.querySelector('.thinking-markdown');
+                renderStreamingMarkdownInto(article, markdown);
+                const state = streamStates.get(article);
+                if (state) {
+                    article.dataset.text = state.text;
+                }
                 return;
             }
 
@@ -1006,6 +1053,11 @@ let commandSuggestions = CHAT_COMMANDS;
         function finalizeReasoning(article) {
             if (!article || !article.classList.contains('streaming')) {
                 return;
+            }
+            const state = streamStates.get(article);
+            if (state) {
+                article.dataset.text = state.text;
+                streamStates.delete(article);
             }
             article.classList.remove('streaming');
             pendingRenders.delete(article);
@@ -2657,6 +2709,15 @@ let commandSuggestions = CHAT_COMMANDS;
             }
             const toolCallId = toolCall.toolCallId;
             toolCalls.set(toolCallId, merged);
+            while (toolCalls.size > MAX_RETAINED_TOOL_CALLS) {
+                const oldest = toolCalls.keys().next().value;
+                if (!oldest || oldest === toolCallId) {
+                    break;
+                }
+                const oldArticle = toolMessageElements.get(oldest);
+                removeToolState(oldest);
+                oldArticle?.remove();
+            }
             trackAgentThreads(merged);
             if (!toolMessageElements.has(toolCallId)) {
                 // A new card must land after any text streamed so far, so render it now.
@@ -2670,6 +2731,16 @@ let commandSuggestions = CHAT_COMMANDS;
                 renderAgentThreads();
                 updateStatusRail();
             });
+        }
+
+        function removeToolState(toolCallId) {
+            toolCalls.delete(toolCallId);
+            toolMessageElements.delete(toolCallId);
+            for (const [threadId, thread] of agentThreads) {
+                if (thread.toolCallId === toolCallId) {
+                    agentThreads.delete(threadId);
+                }
+            }
         }
 
         function renderTools() {
@@ -2692,30 +2763,59 @@ let commandSuggestions = CHAT_COMMANDS;
                 activeReasoningMessage = null;
                 activeAssistantMessage = null;
                 article = appendMessage('', 'tool');
+                article.dataset.toolCallId = call.toolCallId;
                 toolMessageElements.set(call.toolCallId, article);
             }
 
-            const text = formatToolMessage(call);
             const body = article.querySelector('.message-text');
             if (!body) {
                 return;
             }
 
-            const diffModel = getToolDiffModel(call);
             const previousDetails = body.querySelector('.tool-call-details');
-            const shouldOpen = previousDetails ? previousDetails.open : shouldOpenToolCallByDefault(call, diffModel);
+            const shape = [call.title || '', call.kind || '', formatPayload(call.rawInput || '')].join('|');
+            const status = normalizeClass(call.status || 'pending');
+            const failed = /^(failed|error)$/.test(status);
+            if (previousDetails && !previousDetails.open && !failed && article.dataset.toolShape === shape) {
+                updateToolStatus(previousDetails, call.status);
+                article.className = 'message-card tool ' + status;
+                article.dataset.text = formatToolMessage(call);
+                updateToolProgress(call, []);
+                return;
+            }
+
+            const text = formatToolMessage(call);
+            const diffModel = getToolDiffModel(call);
+            const shouldOpen = previousDetails ? previousDetails.open || failed : shouldOpenToolCallByDefault(call, diffModel);
             article.className = 'message-card tool ' + normalizeClass(call.status || 'pending');
             article.dataset.text = text;
+            article.dataset.toolShape = shape;
             body.textContent = '';
-            body.appendChild(createToolMessageView(call, shouldOpen, diffModel));
+            body.appendChild(createToolMessageView(call, shouldOpen, diffModel, !shouldOpen));
+            updateToolProgress(call, diffModel);
+            moveProgressIndicatorToEnd();
+            scrollToBottom();
+        }
+
+        function updateToolProgress(call, diffModel) {
             const status = normalizeClass(call.status || 'pending');
             if (status === 'pending' || status === 'in_progress') {
                 setProgressLabel(describeToolProgress(getToolCallPresentation(call, diffModel)));
             } else if (!Array.from(toolCalls.values()).some(other => /^(pending|in_progress)$/.test(normalizeClass(other.status || 'pending')))) {
                 setProgressLabel('Working');
             }
-            moveProgressIndicatorToEnd();
-            scrollToBottom();
+        }
+
+        function updateToolStatus(details, statusValue) {
+            const summary = details.querySelector('.inline-call-summary');
+            const current = summary?.querySelector('.inline-call-status');
+            if (!summary || !current) {
+                return;
+            }
+            const icon = getToolStatusIcon(statusValue);
+            const replacement = iconElement(icon, 'inline-call-status status-' + icon);
+            replacement.title = String(statusValue || '');
+            current.replaceWith(replacement);
         }
 
         function formatToolMessage(call) {
@@ -2787,7 +2887,7 @@ let commandSuggestions = CHAT_COMMANDS;
             return 'spinner';
         }
 
-        function createToolMessageView(call, open, diffModel) {
+        function createToolMessageView(call, open, diffModel, deferContent?: boolean) {
             const presentation = getToolCallPresentation(call, diffModel);
             const totals = diffModel.length > 0 ? countDiffTotals(diffModel) : null;
             const view = createInlineDisclosure({
@@ -2803,6 +2903,16 @@ let commandSuggestions = CHAT_COMMANDS;
             });
             const container = document.createElement('div');
             container.className = 'tool-message';
+
+            if (deferContent) {
+                view.details.dataset.deferred = 'true';
+                view.details.addEventListener('toggle', () => {
+                    if (view.details.open && view.details.dataset.deferred === 'true') {
+                        scheduleRender('tool:' + call.toolCallId, () => renderToolMessage(toolCalls.get(call.toolCallId)));
+                    }
+                });
+                return view.details;
+            }
 
             const output = Array.isArray(call.content) ? call.content.join('\n') : '';
             if (diffModel.length > 0) {
@@ -5238,7 +5348,15 @@ let commandSuggestions = CHAT_COMMANDS;
                 if (mention !== fileMentionQuery) {
                     fileMentionQuery = mention;
                     fileMentionResults = [];
-                    post({ command: 'searchFiles', query: mention });
+                    if (fileMentionTimer) {
+                        clearTimeout(fileMentionTimer);
+                    }
+                    fileMentionTimer = setTimeout(() => {
+                        fileMentionTimer = null;
+                        if (fileMentionQuery === mention) {
+                            post({ command: 'searchFiles', query: mention });
+                        }
+                    }, 120);
                 }
                 visibleSuggestions = buildFileSuggestions(fileMentionResults);
                 activeSuggestionIndex = 0;
@@ -5247,6 +5365,10 @@ let commandSuggestions = CHAT_COMMANDS;
             }
 
             fileMentionQuery = null;
+            if (fileMentionTimer) {
+                clearTimeout(fileMentionTimer);
+                fileMentionTimer = null;
+            }
             visibleSuggestions = createSuggestions(value);
             activeSuggestionIndex = 0;
             renderSuggestions();

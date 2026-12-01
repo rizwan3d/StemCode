@@ -21,6 +21,13 @@ export const vscodeStub = {
     Uri: {
         file: (fsPath: string) => makeUri(fsPath),
         joinPath: (base: StubUri, ...segments: string[]) => makeUri(path.join(base.fsPath, ...segments))
+    },
+    window: {
+        createOutputChannel: () => ({ appendLine: () => undefined, show: () => undefined, dispose: () => undefined })
+    },
+    workspace: {
+        getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }),
+        onDidChangeConfiguration: () => ({ dispose: () => undefined })
     }
 };
 

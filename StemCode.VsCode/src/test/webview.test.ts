@@ -285,8 +285,25 @@ describe('chat webview', function () {
         assert.strictEqual(h.$$('.message-card.tool').length, 1);
         row = h.$('.message-card.tool');
         assert.ok(row.querySelector('.status-check'));
-        assert.ok(row.textContent?.includes('ok: 12 passing'));
+        assert.ok(!row.textContent?.includes('ok: 12 passing'), 'collapsed output is rendered lazily');
         assert.strictEqual((row.querySelector('details') as HTMLDetailsElement).open, false, 'non-edit tools start collapsed');
+    });
+
+    it('defers rendering collapsed tool output until it is opened', async () => {
+        const output = Array.from({ length: 500 }, (_, index) => `line ${index}`).join('\n');
+        h.send({
+            command: 'setToolCall',
+            toolCall: { sessionId: 's1', toolCallId: 'lazy-tool', title: 'shell', kind: 'execute', status: 'completed', content: [output] }
+        });
+
+        const details = h.$('.message-card.tool details.tool-call-details') as HTMLDetailsElement;
+        assert.strictEqual(details.open, false);
+        assert.strictEqual(details.querySelector('.vscode-code-block'), null);
+
+        details.open = true;
+        details.dispatchEvent(new h.window.Event('toggle'));
+        await h.frame();
+        assert.ok(h.$('.message-card.tool .vscode-code-block'));
     });
 
     it('opens small diffs inline with +/- stats', () => {
@@ -419,14 +436,42 @@ describe('chat webview', function () {
         assert.ok(h.$$('.suggestion').some(item => item.textContent?.includes('/voice setup')));
     });
 
-    it('requests @file mentions and inserts the chosen path', () => {
+    it('debounces @file mention searches and inserts the chosen path', async () => {
         const input = h.$('#chat-input') as HTMLTextAreaElement;
+        h.type('look at @p');
+        h.type('look at @par');
         h.type('look at @pars');
+        await new Promise(resolve => setTimeout(resolve, 150));
+        assert.strictEqual(h.posted.filter(message => message.command === 'searchFiles').length, 1);
         assert.deepStrictEqual(h.lastPosted('searchFiles'), { command: 'searchFiles', query: 'pars' });
         h.send({ command: 'fileMentions', query: 'pars', files: ['src/parser.ts', 'src/parse-utils.ts'] });
         assert.strictEqual(h.$$('.suggestion').length, 2);
         h.key(input, 'Tab');
         assert.strictEqual(input.value, 'look at src/parser.ts ');
+    });
+
+    it('keeps reasoning DOM stable while incrementally streaming markdown', async () => {
+        h.send({ command: 'appendMessageChunk', chunk: { sessionId: 's1', role: 'reasoning', text: 'First paragraph.\n\n' } });
+        await h.frame();
+        const details = h.$('.message-card.reasoning details.thinking-details');
+
+        h.send({ command: 'appendMessageChunk', chunk: { sessionId: 's1', role: 'reasoning', text: 'Second **paragraph**.' } });
+        await h.frame();
+
+        assert.strictEqual(h.$('.message-card.reasoning details.thinking-details'), details);
+        assert.ok(details.textContent?.includes('First paragraph.'));
+        assert.ok(details.querySelector('strong')?.textContent === 'paragraph');
+    });
+
+    it('caps retained transcript cards', () => {
+        for (let index = 0; index < 230; index += 1) {
+            h.send({ command: 'appendMessage', role: 'system', text: `notice ${index}` });
+        }
+
+        const cards = h.$$('.message-card');
+        assert.strictEqual(cards.length, 200);
+        assert.ok(!cards.some(card => card.textContent?.includes('notice 0')));
+        assert.ok(cards.some(card => card.textContent?.includes('notice 229')));
     });
 
     it('shows a retry banner when the process fails', () => {
@@ -609,10 +654,14 @@ describe('chat webview', function () {
         assert.strictEqual(h.$('#empty-state').hidden, false);
     });
 
-    it('caps very large tool output and expands on demand', () => {
+    it('caps very large tool output and expands on demand', async () => {
         const content = [Array.from({ length: 1000 }, (_, i) => `row ${i}`).join('\n')];
         h.send({ command: 'setToolCall', toolCall: { sessionId: 's1', toolCallId: 'big', title: 'search', kind: 'search', status: 'completed', rawInput: { pattern: 'row' }, content } });
         const row = h.$('.message-card.tool');
+        const details = row.querySelector('details') as HTMLDetailsElement;
+        details.open = true;
+        details.dispatchEvent(new h.window.Event('toggle'));
+        await h.frame();
         assert.strictEqual(row.querySelectorAll('.vscode-code-line').length, 300);
         (row.querySelector('.show-more-button') as HTMLElement).click();
         assert.strictEqual(row.querySelectorAll('.vscode-code-line').length, 1000);

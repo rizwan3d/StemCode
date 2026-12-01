@@ -83,7 +83,7 @@ class VoiceRunner {
         killProcessTree(active.child);
     }
 
-    public run(
+    public async run(
         args: string[],
         onProgress?: (line: string) => void
     ): Promise<VoiceRunResult> {
@@ -92,7 +92,7 @@ class VoiceRunner {
         }
 
         const isWindows = process.platform === 'win32';
-        const command = this.processManager.getCliSpawnCommand();
+        const command = await this.processManager.getCliSpawnCommand();
         const spawnArgs = isWindows ? args.map(quoteWindowsShellArg) : args;
         const cwd = getWorkingDirectory();
         LogService.getInstance().info(`Voice: running ${command} ${spawnArgs.join(' ')}`);

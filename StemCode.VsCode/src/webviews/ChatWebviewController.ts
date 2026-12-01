@@ -67,6 +67,11 @@ export class ChatWebviewController {
     /** Set while a command started from the settings page runs; its output and prompts go to that page. */
     private settingsRun: { text: string } | null = null;
     private readonly settingsRequestIds = new Set<string>();
+    private workspaceFilesCache: string[] | null = null;
+    private workspaceFilesPromise: Promise<string[]> | null = null;
+    private workspaceFilesGeneration = 0;
+    private fileMentionRequestId = 0;
+    private static readonly maxRetainedToolCalls = 200;
 
     constructor(
         private readonly webview: vscode.Webview,
@@ -86,6 +91,7 @@ export class ChatWebviewController {
 
         this.registerSessionListeners();
         this.registerEditorListeners();
+        this.registerWorkspaceListeners();
         ChatWebviewController.instances.add(this);
 
         this.disposables.push(
@@ -248,6 +254,22 @@ export class ChatWebviewController {
                     schedule();
                 }
             })
+        );
+    }
+
+    private registerWorkspaceListeners() {
+        const invalidate = () => {
+            this.workspaceFilesCache = null;
+            this.workspaceFilesPromise = null;
+            this.workspaceFilesGeneration += 1;
+            this.fileMentionRequestId += 1;
+        };
+
+        this.disposables.push(
+            vscode.workspace.onDidCreateFiles(invalidate),
+            vscode.workspace.onDidDeleteFiles(invalidate),
+            vscode.workspace.onDidRenameFiles(invalidate),
+            vscode.workspace.onDidChangeWorkspaceFolders(invalidate)
         );
     }
 
@@ -854,19 +876,16 @@ export class ChatWebviewController {
             return;
         }
 
+        const requestId = ++this.fileMentionRequestId;
         try {
-            //  re-scans (capped) per query. Cache the file list if it lags on huge repos.
-            const files = await vscode.workspace.findFiles(
-                new vscode.RelativePattern(workspaceFolder, '**/*'),
-                '{**/.git/**,**/node_modules/**,**/bin/**,**/obj/**,**/dist/**,**/out/**}',
-                2000
-            );
+            const files = await this.getWorkspaceFiles(workspaceFolder);
+            if (requestId !== this.fileMentionRequestId) {
+                return;
+            }
 
             const normalizedQuery = query.trim().toLowerCase();
             const relativeFiles = files
-                .map((file) => path.relative(workspaceFolder.uri.fsPath, file.fsPath).replace(/\\/g, '/'))
                 .filter((file) => !normalizedQuery || file.toLowerCase().includes(normalizedQuery))
-                .sort((left, right) => left.localeCompare(right))
                 .slice(0, 20);
 
             this.webview.postMessage({ command: 'fileMentions', query, files: relativeFiles });
@@ -874,6 +893,39 @@ export class ChatWebviewController {
             LogService.getInstance().error('File mention search failed', error);
             this.webview.postMessage({ command: 'fileMentions', query, files: [] });
         }
+    }
+
+    private getWorkspaceFiles(workspaceFolder: vscode.WorkspaceFolder): Promise<string[]> {
+        if (this.workspaceFilesCache) {
+            return Promise.resolve(this.workspaceFilesCache);
+        }
+
+        if (!this.workspaceFilesPromise) {
+            const generation = this.workspaceFilesGeneration;
+            const search = Promise.resolve(vscode.workspace.findFiles(
+                new vscode.RelativePattern(workspaceFolder, '**/*'),
+                '{**/.git/**,**/node_modules/**,**/bin/**,**/obj/**,**/dist/**,**/out/**}',
+                2000
+            ));
+            const pending = search.then(files => {
+                const relativeFiles = files
+                    .map(file => path.relative(workspaceFolder.uri.fsPath, file.fsPath).replace(/\\/g, '/'))
+                    .sort((left, right) => left.localeCompare(right));
+                if (generation === this.workspaceFilesGeneration) {
+                    this.workspaceFilesCache = relativeFiles;
+                }
+                return relativeFiles;
+            });
+            this.workspaceFilesPromise = pending;
+            const clearPending = () => {
+                if (this.workspaceFilesPromise === pending) {
+                    this.workspaceFilesPromise = null;
+                }
+            };
+            void pending.then(clearPending, clearPending);
+        }
+
+        return this.workspaceFilesPromise as Promise<string[]>;
     }
 
     private async handleListSessions() {
@@ -1193,6 +1245,13 @@ export class ChatWebviewController {
                 : current?.content
         };
         this.toolCalls.set(update.toolCallId, merged);
+        while (this.toolCalls.size > ChatWebviewController.maxRetainedToolCalls) {
+            const oldest = this.toolCalls.keys().next().value as string | undefined;
+            if (!oldest || oldest === update.toolCallId) {
+                break;
+            }
+            this.toolCalls.delete(oldest);
+        }
         return merged;
     }
 

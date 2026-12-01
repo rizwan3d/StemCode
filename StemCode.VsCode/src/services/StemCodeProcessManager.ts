@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { spawn, spawnSync, ChildProcess } from 'child_process';
+import { spawn, ChildProcess } from 'child_process';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -14,6 +14,8 @@ export class StemCodeProcessManager extends EventEmitter {
     private isRestarting = false;
     private startPromise: Promise<void> | null = null;
     private installPromise: Promise<string | null> | null = null;
+    private resolvedDefaultCommand: string | null = null;
+    private npmGlobalPrefixPromise: Promise<string | null> | null = null;
     private status: StemCodeProcessStatus = 'stopped';
     private static readonly UPDATE_CHECK_KEY = 'stemcode.lastUpdateCheck';
     private static readonly UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -46,8 +48,8 @@ export class StemCodeProcessManager extends EventEmitter {
     private async startCore(): Promise<void> {
         const config = vscode.workspace.getConfiguration('stemcode');
         const configured = config.get<string>('command', 'stemcode');
-        let command: string | null = this.resolveCommand(configured);
-        if (configured === 'stemcode' && !this.isAvailable(command)) {
+        let command: string | null = await this.resolveCommand(configured);
+        if (configured === 'stemcode' && !await this.isAvailable(command)) {
             command = await this.ensureInstalled();
             if (!command) {
                 this.setStatus('error');
@@ -164,9 +166,12 @@ export class StemCodeProcessManager extends EventEmitter {
      * The StemCode CLI command, resolved and quoted the same way as the agent process,
      * for one-shot helpers (such as voice dictation) that spawn their own CLI process.
      */
-    public getCliSpawnCommand(): string {
+    public async getCliSpawnCommand(): Promise<string> {
         const configured = vscode.workspace.getConfiguration('stemcode').get<string>('command', 'stemcode');
-        return this.prepareCommandForSpawn(this.resolveCommand(configured));
+        const command = configured === 'stemcode'
+            ? this.resolvedDefaultCommand ?? await this.resolveCommand(configured)
+            : configured;
+        return this.prepareCommandForSpawn(command);
     }
 
     private setStatus(status: StemCodeProcessStatus) {
@@ -177,25 +182,30 @@ export class StemCodeProcessManager extends EventEmitter {
     // GUI-launched VS Code doesn't inherit the shell PATH, so a global `stemcode`
     // installed via npm/pnpm/bun is invisible. Scan their global bin dirs and
     // return an absolute path when the default command isn't already a path.
-    private resolveCommand(command: string): string {
+    private async resolveCommand(command: string): Promise<string> {
         if (command !== 'stemcode' || command.includes('/') || command.includes(path.sep)) {
             return command; // user gave an explicit path/command — trust it.
         }
 
+        if (this.resolvedDefaultCommand) {
+            return this.resolvedDefaultCommand;
+        }
+
         const names = this.getStemCodeCommandNames();
-        const dirs = this.getGlobalCliSearchDirs();
+        const dirs = await this.getGlobalCliSearchDirs();
 
         // debug() is off by default (logLevel=info) so this trace is dev-only.
         this.logService.debug('Resolving stemcode across npm/pnpm/bun bin dirs', { dirs, names });
-        for (const dir of dirs) {
-            for (const name of names) {
-                const candidate = path.join(dir, name);
-                const found = fs.existsSync(candidate);
-                this.logService.debug(`  check ${candidate} -> ${found ? 'FOUND' : 'miss'}`);
-                if (found) {
-                    this.logService.info(`Resolved StemCode binary: ${candidate}`);
-                    return candidate;
-                }
+        const candidates = dirs.flatMap(dir => names.map(name => path.join(dir, name)));
+        const results = await Promise.all(candidates.map(candidate => this.pathExists(candidate)));
+        for (let index = 0; index < candidates.length; index += 1) {
+            const candidate = candidates[index];
+            const found = results[index];
+            this.logService.debug(`  check ${candidate} -> ${found ? 'FOUND' : 'miss'}`);
+            if (found) {
+                this.logService.info(`Resolved StemCode binary: ${candidate}`);
+                this.resolvedDefaultCommand = candidate;
+                return candidate;
             }
         }
         this.logService.debug('No binary in known dirs; falling back to PATH lookup of "stemcode"');
@@ -203,19 +213,20 @@ export class StemCodeProcessManager extends EventEmitter {
     }
 
     // True if resolveCommand found an absolute binary, or bare "stemcode" is on PATH.
-    private isAvailable(command: string): boolean {
+    private async isAvailable(command: string): Promise<boolean> {
         if (command !== 'stemcode') {
             return true; // resolveCommand returned an absolute path it verified exists.
         }
         const probe = process.platform === 'win32' ? 'where' : 'which';
-        return spawnSync(probe, ['stemcode'], { shell: false }).status === 0;
+        const result = await this.runCommandCapture(probe, ['stemcode'], 3000, false);
+        return result.exitCode === 0;
     }
 
     // stemcode not found anywhere. Ask consent, then `npm install -g stemcode`.
     // Returns the resolved command on success, or null if declined/failed.
     private async ensureInstalled(): Promise<string | null> {
-        const existing = this.resolveCommand('stemcode');
-        if (this.isAvailable(existing)) {
+        const existing = await this.resolveCommand('stemcode');
+        if (await this.isAvailable(existing)) {
             return existing;
         }
 
@@ -263,8 +274,10 @@ export class StemCodeProcessManager extends EventEmitter {
             return null;
         }
 
-        const resolved = this.resolveCommand('stemcode');
-        if (!this.isAvailable(resolved)) {
+        this.resolvedDefaultCommand = null;
+        this.npmGlobalPrefixPromise = null;
+        const resolved = await this.resolveCommand('stemcode');
+        if (!await this.isAvailable(resolved)) {
             vscode.window.showErrorMessage('stemcode installed but not found on PATH. You may need to restart VS Code.');
             return null;
         }
@@ -278,11 +291,11 @@ export class StemCodeProcessManager extends EventEmitter {
             : ['stemcode'];
     }
 
-    private getGlobalCliSearchDirs(): string[] {
+    private async getGlobalCliSearchDirs(): Promise<string[]> {
         const home = os.homedir();
         const isWin = process.platform === 'win32';
         const dirs = new Set<string>();
-        const npmPrefix = this.getNpmGlobalPrefix();
+        const npmPrefix = await this.getNpmGlobalPrefix();
 
         const addDir = (dir: string | undefined | null) => {
             if (typeof dir === 'string' && dir.trim()) {
@@ -308,23 +321,25 @@ export class StemCodeProcessManager extends EventEmitter {
         return Array.from(dirs);
     }
 
-    private getNpmGlobalPrefix(): string | null {
-        const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-        try {
-            const result = spawnSync(npm, ['prefix', '-g'], {
-                shell: process.platform === 'win32'
-            });
-            if (result.status !== 0) {
-                this.logService.debug('Failed to read npm global prefix', result.stderr?.toString().trim());
-                return null;
-            }
+    private getNpmGlobalPrefix(): Promise<string | null> {
+        if (!this.npmGlobalPrefixPromise) {
+            const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+            this.npmGlobalPrefixPromise = this.runCommandCapture(npm, ['prefix', '-g'], 5000)
+                .then((result) => {
+                    if (result.exitCode !== 0) {
+                        this.logService.debug('Failed to read npm global prefix', result.stderr.trim());
+                        return null;
+                    }
 
-            const prefix = result.stdout?.toString().trim();
-            return prefix || null;
-        } catch (error) {
-            this.logService.debug('Unable to probe npm global prefix', error);
-            return null;
+                    return result.stdout.trim() || null;
+                })
+                .catch((error) => {
+                    this.logService.debug('Unable to probe npm global prefix', error);
+                    return null;
+                });
         }
+
+        return this.npmGlobalPrefixPromise;
     }
 
     private prepareCommandForSpawn(command: string): string {
@@ -347,8 +362,12 @@ export class StemCodeProcessManager extends EventEmitter {
         void this.globalState?.update(StemCodeProcessManager.UPDATE_CHECK_KEY, Date.now());
 
         try {
-            const current = this.parseVersion(spawnSync(this.prepareCommandForSpawn(command), ['--version'], { shell: process.platform === 'win32' }).stdout?.toString());
-            const latest = this.parseVersion(spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['view', 'stemcode', 'version'], { shell: process.platform === 'win32' }).stdout?.toString());
+            const [currentResult, latestResult] = await Promise.all([
+                this.runCommandCapture(this.prepareCommandForSpawn(command), ['--version'], 5000),
+                this.runCommandCapture(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['view', 'stemcode', 'version'], 10000)
+            ]);
+            const current = currentResult.exitCode === 0 ? this.parseVersion(currentResult.stdout) : null;
+            const latest = latestResult.exitCode === 0 ? this.parseVersion(latestResult.stdout) : null;
             if (!current || !latest || this.compareVersions(latest, current) <= 0) {
                 return; // up to date, or couldn't determine — stay quiet.
             }
@@ -405,5 +424,56 @@ export class StemCodeProcessManager extends EventEmitter {
         return hasSurfaceArg
             ? [...args]
             : [...args, '--surface', surface];
+    }
+
+    private async pathExists(candidate: string): Promise<boolean> {
+        try {
+            await fs.promises.access(candidate, fs.constants.F_OK);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    private runCommandCapture(
+        command: string,
+        args: string[],
+        timeoutMs: number,
+        shell = process.platform === 'win32'
+    ): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+        return new Promise((resolve) => {
+            let child: ChildProcess;
+            try {
+                child = spawn(command, args, { shell, windowsHide: true });
+            } catch (error) {
+                resolve({ exitCode: null, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
+                return;
+            }
+
+            let stdout = '';
+            let stderr = '';
+            let settled = false;
+            const finish = (exitCode: number | null) => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                clearTimeout(timer);
+                resolve({ exitCode, stdout, stderr });
+            };
+            const timer = setTimeout(() => {
+                child.kill();
+                stderr = stderr || `Command timed out after ${timeoutMs}ms.`;
+                finish(null);
+            }, timeoutMs);
+
+            child.stdout?.on('data', data => { stdout += data.toString(); });
+            child.stderr?.on('data', data => { stderr += data.toString(); });
+            child.on('error', error => {
+                stderr = stderr || error.message;
+                finish(null);
+            });
+            child.on('close', code => finish(code));
+        });
     }
 }

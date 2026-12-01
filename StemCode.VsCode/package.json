@@ -43,7 +43,6 @@
     "theme": "dark"
   },
   "activationEvents": [
-    "onStartupFinished",
     "onCommand:stemcode.openChat",
     "onCommand:stemcode.showTerminals",
     "onCommand:stemcode.voiceDictation",
@@ -502,7 +501,7 @@
         "stemcode.autoStart": {
           "type": "boolean",
           "default": false,
-          "description": "Whether to start StemCode automatically when VS Code starts."
+          "description": "Whether to start StemCode automatically when the extension is activated by opening its view or running one of its commands."
         },
         "stemcode.logLevel": {
           "type": "string",

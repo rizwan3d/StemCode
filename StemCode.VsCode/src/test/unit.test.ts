@@ -12,6 +12,26 @@ installVscodeStub();
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { getChatWebviewContent, getNonce } = require('../webviews/ChatWebviewContent');
 
+describe('AcpClient streaming decoder', () => {
+    it('parses a large fragmented UTF-8 frame once without corrupting split characters', () => {
+        // Load after installing the VS Code stub because AcpClient initializes the log service.
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const acpClientModule = require('../services/AcpClient');
+        const client = new acpClientModule.AcpClient();
+        const messages: unknown[] = [];
+        client.on('notification', (message: unknown) => messages.push(message));
+        const text = 'prefix ' + 'x'.repeat(200_000) + ' \u{1F680} suffix';
+        const payload = Buffer.from(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { text } }) + '\n');
+
+        for (let index = 0; index < payload.length; index += 97) {
+            client.handleData(payload.subarray(index, Math.min(payload.length, index + 97)));
+        }
+
+        assert.strictEqual(messages.length, 1);
+        assert.strictEqual((messages[0] as { params: { text: string } }).params.text, text);
+    });
+});
+
 describe('diffModel', () => {
     it('parses apply_patch blocks into per-file diffs', () => {
         const patch = [
