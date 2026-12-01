@@ -178,7 +178,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IApiKeySecretStore, ApiKeySecretStore>();
         services.AddSingleton<IBudgetControlsConfigurationStore, JsonBudgetControlsConfigurationStore>();
         services.AddSingleton<IBudgetControlsSecretStore, BudgetControlsSecretStore>();
-        services.AddSingleton<IModelCache, InMemoryModelCache>();
+        services.AddSingleton<IModelCache>(InMemoryModelCache.Shared);
         services.AddSingleton<IConversationConfigurationAccessor, ConversationConfigurationAccessor>();
         services.AddSingleton<IConversationResponseMapper, OpenAiConversationResponseMapper>();
         services.AddSingleton(static serviceProvider =>

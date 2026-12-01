@@ -6,6 +6,13 @@ namespace StemCode.Infrastructure.Models;
 
 internal sealed class InMemoryModelCache : IModelCache
 {
+    /// <summary>
+    /// Process-wide instance. ACP and the desktop app build a fresh service host per
+    /// session, so a per-host cache would refetch the provider's model list on every
+    /// New Chat / Resume. Keys already hash provider kind, base URL and API key.
+    /// </summary>
+    public static InMemoryModelCache Shared { get; } = new();
+
     private readonly ConcurrentDictionary<string, CacheEntry> _entries = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
 

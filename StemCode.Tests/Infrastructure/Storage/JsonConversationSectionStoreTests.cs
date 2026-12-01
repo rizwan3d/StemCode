@@ -196,6 +196,68 @@ public sealed class JsonConversationSectionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ListSummariesAsync_Should_MatchFullListing_AndRefreshWhenFileChanges()
+    {
+        StubUserDataPathProvider pathProvider = new(_tempRoot);
+        JsonConversationSectionStore sut = new(pathProvider);
+        string parentId = Guid.NewGuid().ToString("D");
+        ConversationSectionSnapshot older = new(
+            Guid.NewGuid().ToString("D"),
+            "  Older  ",
+            new DateTimeOffset(2026, 4, 21, 1, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 4, 21, 1, 5, 0, TimeSpan.Zero),
+            new AgentProviderProfile(ProviderKind.OpenAiCompatible, "https://provider.example.com/v1"),
+            "gpt-5-mini",
+            ["gpt-5-mini", "gpt-5"],
+            [
+                new ConversationSectionTurn("first", "one"),
+                new ConversationSectionTurn("second", "two")
+            ],
+            0,
+            agentProfileName: "plan",
+            parentSessionId: parentId);
+        ConversationSectionSnapshot newer = new(
+            Guid.NewGuid().ToString("D"),
+            "Newer",
+            new DateTimeOffset(2026, 4, 22, 1, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 4, 22, 1, 5, 0, TimeSpan.Zero),
+            new AgentProviderProfile(ProviderKind.OpenAiCompatible, "https://provider.example.com/v1"),
+            "gpt-5",
+            ["gpt-5"],
+            [],
+            0);
+        await sut.SaveAsync(older, CancellationToken.None);
+        await sut.SaveAsync(newer, CancellationToken.None);
+        await File.WriteAllTextAsync(
+            Path.Combine(pathProvider.GetSessionsDirectoryPath(), $"{Guid.NewGuid():D}.json"),
+            "{ \"sessionId\": \"not-a-section\" }");
+
+        IReadOnlyList<ConversationSectionSnapshot> full = await sut.ListAsync(CancellationToken.None);
+        IReadOnlyList<ConversationSectionListing> summaries = await sut.ListSummariesAsync(CancellationToken.None);
+
+        summaries.Select(static s => (s.SectionId, s.Title, s.UpdatedAtUtc, s.ActiveModelId, s.AgentProfileName, s.TurnCount, s.ParentSessionId))
+            .Should().Equal(full.Select(static s => (s.SectionId, s.Title, s.UpdatedAtUtc, s.ActiveModelId, s.AgentProfileName, s.Turns.Count, s.ParentSessionId)));
+        summaries[1].AgentProfileName.Should().Be("plan");
+        summaries[0].AgentProfileName.Should().Be(StemCode.Application.Profiles.BuiltInAgentProfiles.BuildName);
+
+        ConversationSectionSnapshot renamed = new(
+            newer.SectionId,
+            "Renamed after title generation",
+            newer.CreatedAtUtc,
+            newer.UpdatedAtUtc.AddMinutes(1),
+            newer.ProviderProfile,
+            newer.ActiveModelId,
+            newer.AvailableModelIds,
+            [new ConversationSectionTurn("hi", "hello")],
+            0);
+        await sut.SaveAsync(renamed, CancellationToken.None);
+
+        IReadOnlyList<ConversationSectionListing> refreshed = await sut.ListSummariesAsync(CancellationToken.None);
+        refreshed[0].Title.Should().Be("Renamed after title generation");
+        refreshed[0].TurnCount.Should().Be(1);
+    }
+
+    [Fact]
     public async Task SaveAsync_ThenLoadAsync_Should_PreserveInterruptedTurn()
     {
         StubUserDataPathProvider pathProvider = new(_tempRoot);

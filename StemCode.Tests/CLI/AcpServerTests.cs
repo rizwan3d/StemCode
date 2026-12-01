@@ -548,6 +548,44 @@ public sealed class AcpServerTests
     }
 
     [Fact]
+    public async Task RunAsync_Should_RunUpdateCheckForFirstSessionOnly()
+    {
+        string cwd = Path.GetTempPath();
+        string newSession(int id) =>
+            "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"session/new\",\"params\":{\"cwd\":" +
+            JsonSerializer.Serialize(cwd) + "}}";
+        string input = string.Join(
+            Environment.NewLine,
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}""",
+            newSession(2),
+            newSession(3));
+
+        List<string[]> capturedArgs = [];
+        using StringReader reader = new(input);
+        using StringWriter output = new();
+        using StringWriter error = new();
+        AcpServer sut = new(
+            reader,
+            output,
+            error,
+            backendArgs: ["--profile", "review"],
+            providerAuthKey: null,
+            replayLoadedSessionHistory: true,
+            autoApproveAllTools: false,
+            (args, _) =>
+            {
+                capturedArgs.Add(args);
+                return new FakeBackend();
+            });
+
+        await sut.RunAsync(CancellationToken.None);
+
+        capturedArgs.Should().HaveCount(2);
+        capturedArgs[0].Should().Equal("--profile", "review");
+        capturedArgs[1].Should().Equal("--profile", "review", "--no-update-check");
+    }
+
+    [Fact]
     public async Task RunAsync_Should_AllowMultipleActiveSessions()
     {
         string cwd = Directory.GetCurrentDirectory();

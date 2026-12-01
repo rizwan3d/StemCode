@@ -49,6 +49,9 @@ internal sealed class AcpServer : IAsyncDisposable
     private readonly string _startupDirectory;
     private readonly ConcurrentDictionary<string, AcpSession> _sessions = new(StringComparer.Ordinal);
     private IReadOnlyList<BackendMcpServerConfiguration> _initializeMcpServers = [];
+    // The update check is an uncached GitHub request; run it for the first session
+    // only so New Chat and Resume don't pay a network round trip every time.
+    private bool _updateCheckDone;
     private bool _isAuthenticated;
     private long _nextRequestId;
 
@@ -537,7 +540,7 @@ internal sealed class AcpServer : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         JsonConversationSectionStore store = new(new UserDataPathProvider());
-        IReadOnlyList<ConversationSectionSnapshot> sessions = await store.ListAsync(cancellationToken);
+        IReadOnlyList<ConversationSectionListing> sessions = await store.ListSummariesAsync(cancellationToken);
 
         await SendResultAsync(
             id,
@@ -545,7 +548,7 @@ internal sealed class AcpServer : IAsyncDisposable
             {
                 writer.WriteStartObject();
                 writer.WriteStartArray("sessions");
-                foreach (ConversationSectionSnapshot snapshot in sessions)
+                foreach (ConversationSectionListing snapshot in sessions)
                 {
                     writer.WriteStartObject();
                     writer.WriteString("sessionId", snapshot.SectionId);
@@ -553,7 +556,7 @@ internal sealed class AcpServer : IAsyncDisposable
                     writer.WriteString("updatedAtUtc", snapshot.UpdatedAtUtc.ToString("O"));
                     writer.WriteString("modelId", snapshot.ActiveModelId);
                     writer.WriteString("profileName", snapshot.AgentProfileName);
-                    writer.WriteNumber("turnCount", snapshot.Turns.Count);
+                    writer.WriteNumber("turnCount", snapshot.TurnCount);
                     if (!string.IsNullOrWhiteSpace(snapshot.ParentSessionId))
                     {
                         writer.WriteString("parentSessionId", snapshot.ParentSessionId);
@@ -808,6 +811,7 @@ internal sealed class AcpServer : IAsyncDisposable
         try
         {
             BackendSessionInfo sessionInfo = await backend.InitializeAsync(bridge, cancellationToken);
+            _updateCheckDone = true;
             bridge.SessionId = sessionInfo.SessionId;
 
             AcpSession session = new(
@@ -1690,7 +1694,7 @@ internal sealed class AcpServer : IAsyncDisposable
             args.Add(sectionId.Trim());
         }
 
-        if (skipUpdateCheck)
+        if (skipUpdateCheck || _updateCheckDone)
         {
             args.Add("--no-update-check");
         }
