@@ -8,7 +8,7 @@ namespace StemCode.Application.Tools;
 internal sealed class ComputerScreenTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerScreen;
-    public string Description => "Inspect the foreground Windows application to obtain a window_id, or capture that exact window as an image for the active conversation. Requires individual consent. Screenshots may be sent to the configured provider; never capture sensitive information.";
+    public string Description => "Inspect the foreground application on Windows, Linux X11 or macOS to obtain a window_id, or capture that exact window as an image for the active conversation. Requires individual consent. Screenshots may be sent to the configured provider; never capture sensitive information.";
     public string PermissionRequirements => """
         {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
         """;
@@ -35,7 +35,7 @@ internal sealed class ComputerScreenTool(IComputerDesktopService desktop, ICompu
 internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerInput;
-    public string Description => "Perform one approved action in the exact foreground window identified by computer_screen. Coordinates are physical pixels relative to its upper-left corner. Supports movement, left/right/double click, bounded scrolling, navigation keys and short plain text. Inspect again after changes. Never type credentials or operate unrelated or sensitive applications.";
+    public string Description => "Perform one approved action in the exact foreground window identified by computer_screen. Coordinates are relative to its upper-left corner in the reported window units (macOS points or desktop pixels). Supports movement, left/right/double click, bounded scrolling, navigation keys and short plain text. Inspect again after changes. Never type credentials or operate unrelated or sensitive applications.";
     public string PermissionRequirements => """
         {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
         """;
@@ -160,6 +160,12 @@ internal static class ComputerDesktopToolSupport
                 writer.WriteNumber("height", result.Height);
                 writer.WriteNumber("cursor_x", result.CursorX);
                 writer.WriteNumber("cursor_y", result.CursorY);
+                writer.WriteString("coordinate_unit", OperatingSystem.IsMacOS() ? "point" : "pixel");
+                if (result.ScreenshotPng is { Length: >= 24 } png)
+                {
+                    writer.WriteNumber("image_width", System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)));
+                    writer.WriteNumber("image_height", System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20)));
+                }
                 writer.WriteBoolean("image_attached", result.ScreenshotPng is not null);
                 writer.WriteEndObject();
             }

@@ -393,4 +393,4 @@ Apache License 2.0. See [LICENSE.txt](LICENSE.txt).
 
 ## Computer integration
 
-Optional Windows application-window inspection, in-memory visual feedback, pointer, scroll and keyboard input are available through StemCode's permission-aware tools. Enable with `/computer enable project` or `/computer enable global`. See the [computer integration guide](docs/computer-integration.md) for opt-in, limitations and examples.
+Optional Windows, Linux X11 and macOS application-window inspection, in-memory visual feedback, pointer, scroll and keyboard input are available through StemCode's permission-aware tools. Enable with `/computer enable project` or `/computer enable global`. See the [computer integration guide](docs/computer-integration.md) for opt-in, limitations and examples.

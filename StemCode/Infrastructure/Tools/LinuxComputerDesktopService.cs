@@ -1,0 +1,203 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using StemCode.Application.Abstractions;
+
+namespace StemCode.Infrastructure.Tools;
+
+internal sealed class LinuxComputerDesktopService : IComputerDesktopService
+{
+    private const string Xdotool = "/usr/bin/xdotool";
+    private const string Import = "/usr/bin/import";
+
+    internal static bool IsLocalX11(string? display, string? session, string? wayland)
+        => string.IsNullOrEmpty(wayland) &&
+            (string.IsNullOrEmpty(session) || session.Equals("x11", StringComparison.OrdinalIgnoreCase)) &&
+            display is not null && Regex.IsMatch(display, @"^:[0-9]+(\.[0-9]+)?$", RegexOptions.CultureInvariant);
+
+    public async Task<ComputerDesktopResult> ExecuteAsync(ComputerDesktopRequest request, CancellationToken token)
+    {
+        if (!OperatingSystem.IsLinux() || !IsLocalX11(Environment.GetEnvironmentVariable("DISPLAY"),
+            Environment.GetEnvironmentVariable("XDG_SESSION_TYPE"), Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+            throw new PlatformNotSupportedException("Linux computer tools currently require a local X11 session. Wayland and remote displays are not supported.");
+
+        await Task.Delay(TimeSpan.FromSeconds(3), token);
+        Window window = await InspectAsync(token);
+        if (request.Action != "inspect" && window.Id != request.WindowId)
+            throw new InvalidOperationException("Foreground window changed. Inspect again before performing an action.");
+
+        byte[]? image = null;
+        switch (request.Action)
+        {
+            case "inspect":
+                break;
+            case "screenshot":
+                if ((long)window.Width * window.Height > ComputerPngEncoder.MaxPixels)
+                    throw new InvalidOperationException("Resize the window before capturing it.");
+                await VerifyAsync(window, token);
+                image = await ComputerProcess.RunAsync(Import,
+                    ["-limit", "memory", "64MiB", "-limit", "map", "64MiB", "-limit", "disk", "0", "-silent", "-window", window.Handle, "png:-"],
+                    ComputerPngEncoder.MaxEncodedBytes, token);
+                if (ComputerImageValidation.ReadPngDimensions(image) != (window.Width, window.Height))
+                    throw new InvalidOperationException("The screenshot geometry does not match the approved window.");
+                await VerifyAsync(window, token);
+                break;
+            case "move":
+            case "click":
+            case "right_click":
+            case "double_click":
+            case "scroll":
+                if (request.X < 0 || request.Y < 0 || request.X >= window.Width || request.Y >= window.Height)
+                    throw new ArgumentException("Pointer coordinates must lie inside the approved window.");
+                await VerifyAsync(window, token);
+                // X11 hit testing uses the actual hierarchy under the destination, including WM decorations.
+                WithPointer(window, request.X, request.Y, move: true);
+                await VerifyAsync(window, token);
+                WithPointer(window, request.X, request.Y, move: false);
+                token.ThrowIfCancellationRequested();
+                if (request.Action is "click" or "right_click" or "double_click" or "scroll")
+                {
+                    string button = request.Action switch
+                    {
+                        "right_click" => "3",
+                        "scroll" => request.Direction switch { "up" => "4", "down" => "5", "left" => "6", "right" => "7", _ => throw new ArgumentException("Invalid scroll direction.") },
+                        _ => "1"
+                    };
+                    int repeat = request.Action == "double_click" ? 2 : request.Action == "scroll" ? request.Amount : 1;
+                    if (repeat is < 1 or > 10) throw new ArgumentException("Invalid repeat count.");
+                    await ComputerProcess.TextAsync(Xdotool, ["click", "--repeat", repeat.ToString(CultureInfo.InvariantCulture), "--delay", "70", button], token);
+                }
+                break;
+            case "key":
+                await VerifyAsync(window, token);
+                WithPointer(window, null, null, move: false);
+                string key = request.Key switch
+                {
+                    "enter" => "Return", "escape" => "Escape", "tab" => "Tab", "backspace" => "BackSpace",
+                    "delete" => "Delete", "left" => "Left", "right" => "Right", "up" => "Up", "down" => "Down",
+                    "home" => "Home", "end" => "End", "page_up" => "Page_Up", "page_down" => "Page_Down",
+                    "space" => "space", _ => throw new ArgumentException("Unsupported navigation key.")
+                };
+                await ComputerProcess.TextAsync(Xdotool, ["key", key], token);
+                break;
+            case "type":
+                if (string.IsNullOrEmpty(request.Text) || request.Text.Length > 256 || request.Text.Any(char.IsControl))
+                    throw new ArgumentException("Invalid plain text.");
+                await VerifyAsync(window, token);
+                WithPointer(window, null, null, move: false);
+                await ComputerProcess.TextAsync(Xdotool, ["type", "--delay", "0", "--file", "-"], token, request.Text);
+                break;
+            default:
+                throw new ArgumentException("Unsupported computer action.");
+        }
+        (int x, int y) = Cursor(window);
+        return new ComputerDesktopResult(request.Action, window.Width, window.Height, x, y, window.Id, window.Title, window.Application, image);
+    }
+
+    private sealed record Window(string Handle, uint Pid, int Width, int Height, string Title, string Application)
+    {
+        internal string Id => FormattableString.Invariant($"{Pid}:{Handle}");
+    }
+
+    private static async Task<Window> InspectAsync(CancellationToken token)
+    {
+        string handle = await ComputerProcess.TextAsync(Xdotool, ["getactivewindow"], token);
+        if (!uint.TryParse(handle, NumberStyles.None, CultureInfo.InvariantCulture, out uint id) || id == 0)
+            throw new InvalidOperationException("No active X11 window.");
+        handle = id.ToString(CultureInfo.InvariantCulture);
+        string pidText = await ComputerProcess.TextAsync(Xdotool, ["getwindowpid", handle], token);
+        if (!uint.TryParse(pidText, NumberStyles.None, CultureInfo.InvariantCulture, out uint pid) || pid == 0 || pid == Environment.ProcessId)
+            throw new InvalidOperationException("The active window has no usable application identity.");
+        string title = await ComputerProcess.TextAsync(Xdotool, ["getwindowname", handle], token);
+        string app;
+        using (Process process = Process.GetProcessById(checked((int)pid))) app = process.ProcessName;
+        (int width, int height) = Geometry(id);
+        if (width is < 1 or > 8192 || height is < 1 or > 8192)
+            throw new InvalidOperationException("Window dimensions exceed the supported limit.");
+        if (await ComputerProcess.TextAsync(Xdotool, ["getactivewindow"], token) != handle)
+            throw new InvalidOperationException("Foreground window changed during inspection.");
+        return new Window(handle, pid, width, height, title, app);
+    }
+
+    private static async Task VerifyAsync(Window expected, CancellationToken token)
+    {
+        Window actual = await InspectAsync(token);
+        if (actual.Id != expected.Id || actual.Width != expected.Width || actual.Height != expected.Height)
+            throw new InvalidOperationException("Window identity or geometry changed. Inspect again.");
+    }
+
+    private static (int Width, int Height) Geometry(uint window)
+    {
+        nint display = Open();
+        try
+        {
+            if (XGetGeometry(display, window, out _, out _, out _, out uint width, out uint height, out _, out _) == 0)
+                throw new InvalidOperationException("Unable to read X11 window geometry.");
+            return (checked((int)width), checked((int)height));
+        }
+        finally { XCloseDisplay(display); }
+    }
+
+    private static (int X, int Y) Cursor(Window window)
+    {
+        nint display = Open();
+        try
+        {
+            if (XQueryPointer(display, uint.Parse(window.Handle, CultureInfo.InvariantCulture), out _, out _, out _, out _, out int x, out int y, out _) == 0)
+                return (-1, -1);
+            return (x, y);
+        }
+        finally { XCloseDisplay(display); }
+    }
+
+    private static void WithPointer(Window window, int? x, int? y, bool move)
+    {
+        nint display = Open();
+        try
+        {
+            nuint target = uint.Parse(window.Handle, CultureInfo.InvariantCulture);
+            if (XQueryPointer(display, target, out nuint root, out _, out _, out _, out _, out _, out uint mask) == 0 ||
+                (mask & (1u | 4u | 8u | 32u | 64u | 128u | 0x1f00u)) != 0)
+                throw new InvalidOperationException("Release held mouse buttons and keyboard modifiers before input.");
+            if (x is null || y is null) return;
+            if (XTranslateCoordinates(display, target, root, x.Value, y.Value, out int rx, out int ry, out nuint child) == 0)
+                throw new InvalidOperationException("Unable to translate window coordinates.");
+            // Walk the mapped child hierarchy at the intended root point, not merely its rectangle.
+            bool found = false;
+            nuint current = root;
+            for (int depth = 0; depth < 64; depth++)
+            {
+                if (current == target) { found = true; break; }
+                if (XTranslateCoordinates(display, root, current, rx, ry, out _, out _, out child) == 0 || child == 0 || child == current)
+                    break;
+                current = child;
+            }
+            if (!found) throw new InvalidOperationException("The requested point is covered by a different window.");
+            if (move)
+            {
+                XWarpPointer(display, 0, root, 0, 0, 0, 0, rx, ry);
+                XSync(display, 0);
+            }
+            else if (XQueryPointer(display, target, out _, out _, out _, out _, out int actualX, out int actualY, out _) == 0 ||
+                     actualX != x || actualY != y)
+                throw new InvalidOperationException("Pointer moved away from the approved target.");
+        }
+        finally { XCloseDisplay(display); }
+    }
+
+    private static nint Open()
+    {
+        nint display = XOpenDisplay(0);
+        return display != 0 ? display : throw new InvalidOperationException("Unable to connect to the local X11 display.");
+    }
+
+    private const string X11 = "libX11.so.6";
+    [DllImport(X11)] private static extern nint XOpenDisplay(nint name);
+    [DllImport(X11)] private static extern int XCloseDisplay(nint display);
+    [DllImport(X11)] private static extern int XGetGeometry(nint display, nuint drawable, out nuint root, out int x, out int y, out uint width, out uint height, out uint border, out uint depth);
+    [DllImport(X11)] private static extern int XQueryPointer(nint display, nuint window, out nuint root, out nuint child, out int rootX, out int rootY, out int x, out int y, out uint mask);
+    [DllImport(X11)] private static extern int XTranslateCoordinates(nint display, nuint source, nuint dest, int x, int y, out int destX, out int destY, out nuint child);
+    [DllImport(X11)] private static extern int XWarpPointer(nint display, nuint source, nuint dest, int sourceX, int sourceY, uint sourceWidth, uint sourceHeight, int destX, int destY);
+    [DllImport(X11)] private static extern int XSync(nint display, int discard);
+}

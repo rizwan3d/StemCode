@@ -1,0 +1,303 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using StemCode.Application.Abstractions;
+
+namespace StemCode.Infrastructure.Tools;
+
+internal sealed class MacComputerDesktopService : IComputerDesktopService
+{
+    private const string CG = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
+    private const string CF = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
+    private const string AX = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct Point(double X, double Y);
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct Rect(double X, double Y, double Width, double Height)
+    {
+        internal bool Contains(Point p) => p.X >= X && p.Y >= Y && p.X < X + Width && p.Y < Y + Height;
+    }
+
+    private sealed record Window(uint Id, int Pid, string Application, string Title, Rect Bounds)
+    {
+        internal string Identity => FormattableString.Invariant($"{Pid}:{Id}");
+    }
+
+    public async Task<ComputerDesktopResult> ExecuteAsync(ComputerDesktopRequest request, CancellationToken token)
+    {
+        if (!OperatingSystem.IsMacOS())
+            throw new PlatformNotSupportedException("This backend requires macOS.");
+        if (AXIsProcessTrusted() == 0)
+            throw new InvalidOperationException("Grant StemCode or its hosting application Accessibility permission in macOS System Settings.");
+
+        await Task.Delay(TimeSpan.FromSeconds(3), token);
+        Window window = FocusedWindow();
+        if (request.Action != "inspect" && request.WindowId != window.Identity)
+            throw new InvalidOperationException("Foreground window changed. Inspect again.");
+        byte[]? image = null;
+        if (request.Action == "screenshot")
+        {
+            if (CGPreflightScreenCaptureAccess() == 0)
+                throw new InvalidOperationException("Grant Screen Recording permission in macOS System Settings before capturing a window.");
+            if (window.Bounds.Width * window.Bounds.Height > ComputerPngEncoder.MaxPixels)
+                throw new InvalidOperationException("Resize the window before capturing it.");
+            image = await CaptureAsync(window, token);
+        }
+        else if (request.Action != "inspect")
+        {
+            if ((CGEventSourceFlagsState(0) & 0x001e0000ul) != 0)
+                throw new InvalidOperationException("Release keyboard modifiers before input.");
+            if (CGPreflightPostEventAccess() == 0)
+                throw new InvalidOperationException("macOS has not granted permission to post input events.");
+            Verify(window);
+            token.ThrowIfCancellationRequested();
+            switch (request.Action)
+            {
+                case "move":
+                case "click":
+                case "right_click":
+                case "double_click":
+                case "scroll":
+                    if (request.X < 0 || request.Y < 0 || request.X >= window.Bounds.Width || request.Y >= window.Bounds.Height)
+                        throw new ArgumentException("Pointer coordinates must be inside the approved window.");
+                    Point point = new(window.Bounds.X + request.X, window.Bounds.Y + request.Y);
+                    VerifyPoint(window, point);
+                    PostMouse(5, point, 0, 0);
+                    if (request.Action != "move")
+                    {
+                        VerifyPoint(window, point);
+                        token.ThrowIfCancellationRequested();
+                        if (request.Action == "scroll")
+                        {
+                            if (request.Amount is < 1 or > 10 || request.Direction is not ("up" or "down" or "left" or "right"))
+                                throw new ArgumentException("Invalid scroll direction or amount.");
+                            int vertical = request.Direction == "up" ? request.Amount : request.Direction == "down" ? -request.Amount : 0;
+                            int horizontal = request.Direction == "left" ? request.Amount : request.Direction == "right" ? -request.Amount : 0;
+                            Post(CGEventCreateScrollWheelEvent2(0, 1, 2, vertical, horizontal, 0));
+                        }
+                        else
+                        {
+                            bool right = request.Action == "right_click";
+                            PostMouse(right ? 3u : 1u, point, right ? 1u : 0u, 1);
+                            PostMouse(right ? 4u : 2u, point, right ? 1u : 0u, 1);
+                            if (request.Action == "double_click")
+                            {
+                                VerifyPoint(window, point);
+                                PostMouse(1, point, 0, 2);
+                                PostMouse(2, point, 0, 2);
+                            }
+                        }
+                    }
+                    break;
+                case "key":
+                    ushort key = request.Key switch
+                    {
+                        "enter" => 36, "escape" => 53, "tab" => 48, "backspace" => 51, "delete" => 117,
+                        "left" => 123, "right" => 124, "up" => 126, "down" => 125, "home" => 115,
+                        "end" => 119, "page_up" => 116, "page_down" => 121, "space" => 49,
+                        _ => throw new ArgumentException("Unsupported navigation key.")
+                    };
+                    Post(CGEventCreateKeyboardEvent(0, key, 1));
+                    Post(CGEventCreateKeyboardEvent(0, key, 0));
+                    break;
+                case "type":
+                    if (string.IsNullOrEmpty(request.Text) || request.Text.Length > 256 || request.Text.Any(char.IsControl))
+                        throw new ArgumentException("Invalid plain text.");
+                    // Chunk at Unicode scalar boundaries and revalidate the focused window before each chunk.
+                    foreach (Rune rune in request.Text.EnumerateRunes())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Verify(window);
+                        string value = rune.ToString();
+                        nint text = Marshal.StringToHGlobalUni(value);
+                        try
+                        {
+                            nint ev = CGEventCreateKeyboardEvent(0, 0, 1);
+                            if (ev == 0) throw new InvalidOperationException("Unable to allocate a keyboard event.");
+                            CGEventKeyboardSetUnicodeString(ev, (nuint)value.Length, text);
+                            Post(ev);
+                            Post(CGEventCreateKeyboardEvent(0, 0, 0));
+                        }
+                        finally { Marshal.FreeHGlobal(text); }
+                    }
+                    break;
+                default:
+                    throw new ArgumentException("Unsupported computer action.");
+            }
+        }
+        Point cursor = Cursor();
+        return new ComputerDesktopResult(request.Action, (int)window.Bounds.Width, (int)window.Bounds.Height,
+            (int)(cursor.X - window.Bounds.X), (int)(cursor.Y - window.Bounds.Y),
+            window.Identity, window.Title, window.Application, image);
+    }
+
+    private static async Task<byte[]> CaptureAsync(Window window, CancellationToken token)
+    {
+        Verify(window);
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("stemcode-window-");
+        string path = Path.Combine(directory.FullName, "window.png");
+        try
+        {
+            await ComputerProcess.RunAsync("/usr/sbin/screencapture",
+                ["-x", "-o", "-l", window.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), "-t", "png", path], 16_384, token);
+            Verify(window);
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length < 1 || stream.Length > ComputerPngEncoder.MaxEncodedBytes)
+                throw new InvalidOperationException("Window screenshot exceeds the supported size. Resize the window.");
+            byte[] png = new byte[(int)stream.Length];
+            await stream.ReadExactlyAsync(png, token);
+            ComputerImageValidation.ReadPngDimensions(png);
+            return png;
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static void Verify(Window expected)
+    {
+        Window current = FocusedWindow();
+        if (current.Identity != expected.Identity || current.Bounds != expected.Bounds)
+            throw new InvalidOperationException("Window identity, focus or geometry changed. Inspect again.");
+    }
+
+    private static void VerifyPoint(Window expected, Point point)
+    {
+        Verify(expected);
+        Window? hit = ListWindows().FirstOrDefault(window => window.Bounds.Contains(point));
+        if (hit?.Identity != expected.Identity)
+            throw new InvalidOperationException("The requested point is obscured by another window.");
+    }
+
+    private static Window FocusedWindow()
+    {
+        nint system = AXUIElementCreateSystemWide();
+        if (system == 0) throw new InvalidOperationException("Cannot access the interactive desktop.");
+        nint app = 0, focused = 0, position = 0, size = 0;
+        try
+        {
+            app = Attribute(system, "AXFocusedApplication");
+            if (AXUIElementGetPid(app, out int pid) != 0 || pid <= 0 || pid == Environment.ProcessId)
+                throw new InvalidOperationException("No separate foreground application.");
+            AXUIElementSetMessagingTimeout(app, 1.5f);
+            focused = Attribute(app, "AXFocusedWindow");
+            AXUIElementSetMessagingTimeout(focused, 1.5f);
+            position = Attribute(focused, "AXPosition");
+            size = Attribute(focused, "AXSize");
+            if (AXValueGetValue(position, 1, out Point origin) == 0 || AXValueGetValue(size, 2, out Point extent) == 0)
+                throw new InvalidOperationException("Cannot verify the focused window bounds.");
+            Window[] matches = ListWindows().Where(w => w.Pid == pid &&
+                Math.Abs(w.Bounds.X - origin.X) <= 2 && Math.Abs(w.Bounds.Y - origin.Y) <= 2 &&
+                Math.Abs(w.Bounds.Width - extent.X) <= 2 && Math.Abs(w.Bounds.Height - extent.Y) <= 2).ToArray();
+            if (matches.Length != 1 || matches[0].Bounds.Width is < 1 or > 8192 || matches[0].Bounds.Height is < 1 or > 8192)
+                throw new InvalidOperationException("Cannot uniquely identify the focused macOS window.");
+            return matches[0];
+        }
+        finally { Release(size); Release(position); Release(focused); Release(app); Release(system); }
+    }
+
+    private static List<Window> ListWindows()
+    {
+        nint list = CGWindowListCopyWindowInfo(1 | 16, 0);
+        if (list == 0) throw new InvalidOperationException("Window enumeration is unavailable.");
+        try
+        {
+            List<Window> windows = [];
+            nint count = CFArrayGetCount(list);
+            for (nint i = 0; i < count; i++)
+            {
+                nint item = CFArrayGetValueAtIndex(list, i);
+                long id = Number(item, "kCGWindowNumber");
+                long pid = Number(item, "kCGWindowOwnerPID");
+                nint bounds = Value(item, "kCGWindowBounds");
+                if (id <= 0 || id > uint.MaxValue || pid <= 0 || pid > int.MaxValue || bounds == 0 ||
+                    CGRectMakeWithDictionaryRepresentation(bounds, out Rect rect) == 0) continue;
+                windows.Add(new Window((uint)id, (int)pid,
+                    StringValue(Value(item, "kCGWindowOwnerName")), StringValue(Value(item, "kCGWindowName")), rect));
+            }
+            return windows;
+        }
+        finally { Release(list); }
+    }
+
+    private static nint Attribute(nint element, string name)
+    {
+        nint key = Key(name);
+        try
+        {
+            if (AXUIElementCopyAttributeValue(element, key, out nint value) != 0 || value == 0)
+                throw new InvalidOperationException($"Accessibility could not verify {name}.");
+            return value;
+        }
+        finally { Release(key); }
+    }
+
+    private static nint Key(string name) => CFStringCreateWithCString(0, name, 0x08000100);
+    private static nint Value(nint item, string name)
+    {
+        nint key = Key(name);
+        try { return CFDictionaryGetValue(item, key); }
+        finally { Release(key); }
+    }
+    private static long Number(nint item, string name)
+    {
+        nint value = Value(item, name);
+        return value != 0 && CFNumberGetValue(value, 4, out long number) != 0 ? number : 0;
+    }
+    private static string StringValue(nint value)
+    {
+        if (value == 0) return "";
+        byte[] bytes = new byte[4096];
+        if (CFStringGetCString(value, bytes, bytes.Length, 0x08000100) == 0) return "";
+        int end = Array.IndexOf(bytes, (byte)0);
+        return Encoding.UTF8.GetString(bytes, 0, end < 0 ? bytes.Length : end);
+    }
+
+    private static Point Cursor()
+    {
+        nint ev = CGEventCreate(0);
+        if (ev == 0) throw new InvalidOperationException("Cannot read pointer position.");
+        try { return CGEventGetLocation(ev); }
+        finally { Release(ev); }
+    }
+    private static void PostMouse(uint type, Point point, uint button, int clicks)
+    {
+        nint ev = CGEventCreateMouseEvent(0, type, point, button);
+        if (ev == 0) throw new InvalidOperationException("Cannot allocate mouse event.");
+        CGEventSetIntegerValueField(ev, 1, clicks);
+        Post(ev);
+    }
+    private static void Post(nint ev)
+    {
+        if (ev == 0) throw new InvalidOperationException("Cannot allocate input event.");
+        try { CGEventSetFlags(ev, 0); CGEventPost(0, ev); }
+        finally { Release(ev); }
+    }
+    private static void Release(nint value) { if (value != 0) CFRelease(value); }
+
+    [DllImport(AX)] private static extern byte AXIsProcessTrusted();
+    [DllImport(AX)] private static extern nint AXUIElementCreateSystemWide();
+    [DllImport(AX)] private static extern int AXUIElementCopyAttributeValue(nint element, nint attribute, out nint value);
+    [DllImport(AX)] private static extern int AXUIElementGetPid(nint element, out int pid);
+    [DllImport(AX)] private static extern int AXUIElementSetMessagingTimeout(nint element, float seconds);
+    [DllImport(AX)] private static extern byte AXValueGetValue(nint value, int type, out Point result);
+    [DllImport(CG)] private static extern byte CGPreflightScreenCaptureAccess();
+    [DllImport(CG)] private static extern byte CGPreflightPostEventAccess();
+    [DllImport(CG)] private static extern nint CGWindowListCopyWindowInfo(uint options, uint relativeWindow);
+    [DllImport(CG)] private static extern byte CGRectMakeWithDictionaryRepresentation(nint dictionary, out Rect rect);
+    [DllImport(CG)] private static extern nint CGEventCreate(nint source);
+    [DllImport(CG)] private static extern Point CGEventGetLocation(nint ev);
+    [DllImport(CG)] private static extern ulong CGEventSourceFlagsState(int source);
+    [DllImport(CG)] private static extern nint CGEventCreateMouseEvent(nint source, uint type, Point point, uint button);
+    [DllImport(CG)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, byte down);
+    [DllImport(CG)] private static extern nint CGEventCreateScrollWheelEvent2(nint source, uint units, uint count, int wheel1, int wheel2, int wheel3);
+    [DllImport(CG)] private static extern void CGEventKeyboardSetUnicodeString(nint ev, nuint length, nint text);
+    [DllImport(CG)] private static extern void CGEventSetIntegerValueField(nint ev, uint field, long value);
+    [DllImport(CG)] private static extern void CGEventSetFlags(nint ev, ulong flags);
+    [DllImport(CG)] private static extern void CGEventPost(uint location, nint ev);
+    [DllImport(CF)] private static extern void CFRelease(nint value);
+    [DllImport(CF)] private static extern nint CFArrayGetCount(nint array);
+    [DllImport(CF)] private static extern nint CFArrayGetValueAtIndex(nint array, nint index);
+    [DllImport(CF)] private static extern nint CFDictionaryGetValue(nint dictionary, nint key);
+    [DllImport(CF)] private static extern nint CFStringCreateWithCString(nint allocator, [MarshalAs(UnmanagedType.LPUTF8Str)] string text, uint encoding);
+    [DllImport(CF)] private static extern byte CFStringGetCString(nint value, [Out] byte[] buffer, nint size, uint encoding);
+    [DllImport(CF)] private static extern byte CFNumberGetValue(nint number, int type, out long value);
+}

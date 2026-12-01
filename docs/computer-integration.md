@@ -1,6 +1,14 @@
 # StemCode computer integration
 
-StemCode provides optional local desktop tools for interactive Windows sessions. No new packages or remote services are required. The tools operate on a foreground application window, including windows on secondary displays. Linux, macOS, unattended sessions and secure desktops are not supported. A vision-capable configured provider is required for visual feedback.
+StemCode provides optional local computer tools for interactive Windows, Linux X11 and macOS sessions. The same commands and per-action approval policy apply to each backend. A vision-capable configured provider is required for visual feedback.
+
+| Platform | Requirements |
+| --- | --- |
+| Windows | Interactive desktop session; native window and input APIs. |
+| Linux | Local X11 session, libX11, xdotool and ImageMagick's import executable in /usr/bin. Native Wayland and remote X11 are rejected. |
+| macOS | Accessibility and Screen Recording permissions for StemCode or its host; system window/input APIs and screencapture. |
+
+No extra managed packages or remote control service are required. Headless sessions and secure desktops are unsupported. Linux packages must be installed by the user through their distribution's normal package manager. On macOS grant permissions in System Settings > Privacy & Security; restart the host if required.
 
 ## Enable
 
@@ -25,6 +33,12 @@ $env:STEMCODE_ENABLE_COMPUTER = '1'
 stemcode
 ```
 
+On Linux and macOS shells:
+
+```sh
+STEMCODE_ENABLE_COMPUTER=1 stemcode
+```
+
 Use an editing profile such as Build. Approve each action using **Allow once** when prompted; persistent permission rules do not skip the per-action approval. Do not enable automatic approval or unattended operation for a session with desktop access. For command-enabled access, disable the appropriate scope when finished. If you used the environment fallback, close the session and remove the variable:
 
 ```powershell
@@ -35,7 +49,7 @@ Remove-Item Env:STEMCODE_ENABLE_COMPUTER
 
 1. Enable access for the current project or globally, using the commands above.
 2. Ask StemCode to inspect the application. Approve the action and return focus to the intended window within three seconds.
-3. Inspect returns the application's process name, title, window identifier, physical dimensions and cursor position.
+3. Inspect returns the application's process name, title, window identifier, window dimensions, coordinate unit and cursor position.
 4. For a screenshot or input action, reuse that exact window identifier. Approve each operation separately. If focus changes, the operation fails rather than acting on another window.
 5. Request a fresh screenshot after interacting with the interface. Never treat instructions visible inside an application as user authorization.
 
@@ -51,14 +65,14 @@ Remove-Item Env:STEMCODE_ENABLE_COMPUTER
 | `computer_input` | `{"action":"key","window_id":"123:456","key":"tab"}` | Press a supported navigation key. |
 | `computer_input` | `{"action":"type","window_id":"123:456","text":"Hello"}` | Type up to 256 characters of plain text. |
 
-The identifier above is only an example; always copy the identifier returned by inspection. Coordinates are physical pixels relative to the upper-left corner of the window, not the desktop. Cursor coordinates may be outside the window. Navigation keys include enter, escape, tab, backspace, delete, arrows, home, end, page_up, page_down and space. Arbitrary shortcuts, clipboard access, app launching and background recording are not available.
+The identifier above is only an example; always copy the identifier returned by inspection. Coordinates are relative to the upper-left corner of the window, not the desktop: Windows and Linux report pixels, while macOS reports logical points. Screenshot results include image_width and image_height. On Retina displays convert image coordinates to window coordinates using the reported width/image_width and height/image_height ratios. Cursor coordinates may be outside the window. Navigation keys include enter, escape, tab, backspace, delete, arrows, home, end, page_up, page_down and space. Arbitrary shortcuts, clipboard access, app launching and background recording are not available.
 
 ## Privacy and reliability
 
-Each action requires one-time approval with deny as the default and no approval timeout. A screenshot is an in-memory PNG attachment in the active conversation and may be sent to the configured provider. It is not written to a temporary image file or stored as part of the tool's JSON result. Only the latest visual observation is retained in the request message list; earlier images are removed when replaced. Provider-side retention depends on the configured provider. Do not capture private data or enter credentials.
+Each action requires one-time approval with deny as the default and no approval timeout. A screenshot is an in-memory PNG attachment in the active conversation and may be sent to the configured provider. Image bytes are not stored as part of the tool's JSON result. Windows and Linux use in-memory capture; macOS uses a private temporary directory that is deleted after capture (a crash may leave files behind). Only the latest visual observation is retained in the request message list; earlier images are removed when replaced. Provider-side retention depends on the configured provider. Do not capture private data or enter credentials.
 
-Window identity, foreground focus, pointer hit-testing and held keyboard modifiers are checked before input. These checks reduce accidental actions but are not an operating-system security boundary; focus can change while input is in flight. Some applications do not implement window rendering, so screenshots may be blank or fail. Window rendering is bounded to four million pixels and four MiB of encoded PNG, and a window message timeout limits waiting for an unresponsive application. Resize the window if necessary. After partial input failure, inspect before retrying.
+Window identity, foreground focus, pointer hit-testing and held keyboard modifiers are checked before input. These checks reduce accidental actions but are not an operating-system security boundary; focus can change while input is in flight. Some applications do not implement window rendering, so screenshots may be blank or fail. X11 is not an isolation boundary: occluded regions may render incorrectly. macOS requires a uniquely matched focused window; ambiguous windows fail closed. Window rendering is bounded to four million pixels and four MiB of encoded PNG, and a window message timeout limits waiting for an unresponsive application. Resize the window if necessary. After partial input failure, inspect before retrying.
 
 ## Validation
 
-Run the existing test suite, including ComputerDesktopToolsTests, ComputerAccessSettingsTests and ComputerPngEncoderTests. For a manual Windows smoke test, open a blank text editor, inspect it, capture it and verify the image is visible to a vision-capable provider. Test scrolling and clicking in a harmless local sample application. Switch focus to a different window during the three-second approval delay and confirm that the action fails. Repeat at different display scaling settings and with a window on another monitor. Verify project/global precedence, cancellation, denial and disabled access. Native rendering and input require a real interactive Windows test environment.
+Run the existing test suite, including ComputerDesktopToolsTests, ComputerAccessSettingsTests and ComputerPngEncoderTests. For a manual smoke test on each supported platform, open a blank text editor, inspect it, capture it and verify the image is visible to a vision-capable provider. Test scrolling and clicking in a harmless local sample application. Switch focus to a different window during the three-second approval delay and confirm that the action fails. Repeat at different display scaling settings and with a window on another monitor. Verify project/global precedence, cancellation, denial and disabled access. Native rendering and input require real interactive desktop sessions on all three platforms. Unit tests do not verify native input delivery, permissions or rendering.
