@@ -126,6 +126,7 @@ let commandSuggestions = CHAT_COMMANDS;
         let turnStartedAt = 0;
         let hasPlanActivity = false;
         let hasChangedFiles = false;
+        let fileEditsSummaryMessage = null;
         let activeAgentThreadId = '';
         let stickToBottom = true;
         let workingSetExpanded = false;
@@ -1542,6 +1543,7 @@ let commandSuggestions = CHAT_COMMANDS;
                 toolMessageElements.clear();
                 agentThreads.clear();
                 activeAgentThreadId = '';
+                fileEditsSummaryMessage = null;
                 stickToBottom = true;
                 renderPlan(null);
                 renderFileEditsSummary(null);
@@ -1601,6 +1603,7 @@ let commandSuggestions = CHAT_COMMANDS;
                 renderPlan(message.plan);
             } else if (message.command === 'setFileEditsSummary') {
                 renderFileEditsSummary(message.summary);
+                renderFileEditsSummaryMessage(message.summary);
             } else if (message.command === 'showClientRequest') {
                 if (message.target === 'settings' && message.request && message.request.id) {
                     showSettingsRequest(message.request);
@@ -2692,6 +2695,108 @@ let commandSuggestions = CHAT_COMMANDS;
 
             changedFilesCount.textContent = files.length > 0 ? '+' + totalAdded + ' −' + totalRemoved : '';
             updateActivityVisibility();
+        }
+
+        function renderFileEditsSummaryMessage(summary) {
+            const files = summary && Array.isArray(summary.files) ? summary.files : [];
+            if (files.length === 0) {
+                fileEditsSummaryMessage?.remove();
+                fileEditsSummaryMessage = null;
+                return;
+            }
+
+            flushPendingRendersNow();
+
+            const card = fileEditsSummaryMessage || document.createElement('section');
+            card.className = 'file-edits-summary-card';
+            card.setAttribute('aria-label', 'Files modified');
+            card.textContent = '';
+
+            const title = document.createElement('div');
+            title.className = 'file-edits-summary-title';
+            title.textContent = 'Files modified (' + files.length + ')';
+            card.appendChild(title);
+
+            const scroller = document.createElement('div');
+            scroller.className = 'file-edits-summary-scroll';
+            const table = document.createElement('table');
+            table.className = 'file-edits-summary-table';
+
+            const head = document.createElement('thead');
+            const headerRow = document.createElement('tr');
+            ['Action', 'Added', 'Removed', 'File'].forEach((label, index) => {
+                const cell = document.createElement('th');
+                cell.scope = 'col';
+                cell.textContent = label;
+                if (index === 1 || index === 2) {
+                    cell.className = 'file-edits-summary-number';
+                }
+                headerRow.appendChild(cell);
+            });
+            head.appendChild(headerRow);
+            table.appendChild(head);
+
+            const body = document.createElement('tbody');
+            let totalAdded = 0;
+            let totalRemoved = 0;
+            files.forEach(file => {
+                const added = Number(file.addedLineCount) || 0;
+                const removed = Number(file.removedLineCount) || 0;
+                const action = String(file.action || 'Edited');
+                const display = String(file.displayPath || file.absolutePath || '');
+                totalAdded += added;
+                totalRemoved += removed;
+
+                const row = document.createElement('tr');
+                const actionCell = document.createElement('td');
+                actionCell.className = 'file-edits-summary-action action-' + normalizeClass(action);
+                actionCell.textContent = action;
+                row.appendChild(actionCell);
+
+                const addedCell = document.createElement('td');
+                addedCell.className = 'file-edits-summary-number stat-added';
+                addedCell.textContent = '+' + added;
+                row.appendChild(addedCell);
+
+                const removedCell = document.createElement('td');
+                removedCell.className = 'file-edits-summary-number stat-removed';
+                removedCell.textContent = '-' + removed;
+                row.appendChild(removedCell);
+
+                const fileCell = document.createElement('td');
+                const link = createFileReferenceLink(display, file.absolutePath || display);
+                link.classList.add('file-edits-summary-link');
+                link.title = 'Open ' + display;
+                fileCell.appendChild(link);
+                row.appendChild(fileCell);
+                body.appendChild(row);
+            });
+
+            const totalRow = document.createElement('tr');
+            totalRow.className = 'file-edits-summary-total';
+            const totalLabel = document.createElement('td');
+            totalLabel.textContent = 'Total';
+            totalRow.appendChild(totalLabel);
+            const totalAddedCell = document.createElement('td');
+            totalAddedCell.className = 'file-edits-summary-number stat-added';
+            totalAddedCell.textContent = '+' + totalAdded;
+            totalRow.appendChild(totalAddedCell);
+            const totalRemovedCell = document.createElement('td');
+            totalRemovedCell.className = 'file-edits-summary-number stat-removed';
+            totalRemovedCell.textContent = '-' + totalRemoved;
+            totalRow.appendChild(totalRemovedCell);
+            const totalFilesCell = document.createElement('td');
+            totalFilesCell.textContent = files.length + ' file(s)';
+            totalRow.appendChild(totalFilesCell);
+            body.appendChild(totalRow);
+            table.appendChild(body);
+            scroller.appendChild(table);
+            card.appendChild(scroller);
+
+            fileEditsSummaryMessage = card;
+            messagesDiv.appendChild(card);
+            moveProgressIndicatorToEnd();
+            scrollToBottom();
         }
 
         function setToolCall(toolCall) {

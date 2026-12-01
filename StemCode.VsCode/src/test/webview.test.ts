@@ -510,6 +510,35 @@ describe('chat webview', function () {
         assert.strictEqual(h.lastPosted('openFile')?.filePath, '/repo/src/a.ts');
     });
 
+    it('renders the running edited-file summary as a CLI-style table at the end', () => {
+        h.send({ command: 'appendMessage', role: 'assistant', text: 'Implemented the change.' });
+        h.send({ command: 'setFileEditsSummary', summary: { sessionId: 's1', files: [
+            { displayPath: 'src/a.ts', absolutePath: '/repo/src/a.ts', addedLineCount: 5, removedLineCount: 2, editCount: 1, action: 'Edited' },
+            { displayPath: 'src/new.ts', absolutePath: '/repo/src/new.ts', addedLineCount: 3, removedLineCount: 0, editCount: 1, action: 'Created' }
+        ] } });
+
+        const card = h.$('.file-edits-summary-card');
+        assert.strictEqual(card.querySelector('.file-edits-summary-title')?.textContent, 'Files modified (2)');
+        assert.deepStrictEqual(
+            Array.from(card.querySelectorAll('th')).map(cell => cell.textContent),
+            ['Action', 'Added', 'Removed', 'File']);
+        assert.strictEqual(card.querySelectorAll('tbody tr').length, 3);
+        assert.ok(card.querySelector('.file-edits-summary-total')?.textContent?.includes('+8'));
+        assert.ok(card.querySelector('.file-edits-summary-total')?.textContent?.includes('-2'));
+        assert.strictEqual(h.$('#messages').lastElementChild, card);
+
+        h.$('.file-edits-summary-link').click();
+        assert.strictEqual(h.lastPosted('openFile')?.filePath, '/repo/src/a.ts');
+
+        h.send({ command: 'appendMessage', role: 'assistant', text: 'One more update.' });
+        h.send({ command: 'setFileEditsSummary', summary: { sessionId: 's1', files: [
+            { displayPath: 'src/a.ts', absolutePath: '/repo/src/a.ts', addedLineCount: 7, removedLineCount: 2, editCount: 2, action: 'Edited' }
+        ] } });
+        assert.strictEqual(h.$$('.file-edits-summary-card').length, 1);
+        assert.strictEqual(h.$('#messages').lastElementChild, card);
+        assert.strictEqual(card.querySelector('.file-edits-summary-title')?.textContent, 'Files modified (1)');
+    });
+
     it('wires header, starter, and settings actions to host commands', () => {
         h.$('#new-chat-button').click();
         assert.ok(h.lastPosted('newChat'));
