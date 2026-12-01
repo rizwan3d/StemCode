@@ -39,6 +39,13 @@ public sealed class ComputerDesktopToolsTests
     }
 
     [Fact]
+    public void AcceptsPortalObservationWithoutWindowIdentity()
+    {
+        using JsonDocument doc = JsonDocument.Parse("""{"action":"observe"}""");
+        ComputerScreenTool.Parse(doc.RootElement).Action.Should().Be("observe");
+    }
+
+    [Fact]
     public void ScreenshotRequiresWindowIdentity()
     {
         using JsonDocument doc = JsonDocument.Parse("""{"action":"screenshot"}""");

@@ -6,14 +6,26 @@ namespace StemCode.Infrastructure.Tools;
 // Fixed executable paths and discrete arguments only. Never invoke a shell or trust a workspace executable.
 internal static class ComputerProcess
 {
+    internal static string FindSystemExecutable(string name)
+    {
+        if (name is not ("xdotool" or "import" or "magick" or "python3"))
+            throw new ArgumentException("Unknown desktop helper.");
+        foreach (string directory in new[] { "/usr/bin", "/bin", "/run/current-system/sw/bin" })
+        {
+            string path = Path.Combine(directory, name);
+            if (File.Exists(path)) return path;
+        }
+        throw new InvalidOperationException($"Required system desktop helper is not installed: {name}.");
+    }
+
     internal static async Task<byte[]> RunAsync(string executable, IReadOnlyList<string> arguments,
-        int maxBytes, CancellationToken cancellationToken, string? standardInput = null)
+        int maxBytes, CancellationToken cancellationToken, string? standardInput = null, int timeoutSeconds = 12)
     {
         if (!File.Exists(executable))
             throw new InvalidOperationException($"Required desktop helper is not installed: {executable}.");
 
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         ProcessStartInfo info = new(executable)
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,

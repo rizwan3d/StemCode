@@ -8,12 +8,12 @@ namespace StemCode.Application.Tools;
 internal sealed class ComputerScreenTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerScreen;
-    public string Description => "Inspect the foreground application on Windows, Linux X11 or macOS to obtain a window_id, or capture that exact window as an image for the active conversation. Requires individual consent. Screenshots may be sent to the configured provider; never capture sensitive information.";
+    public string Description => "Inspect a foreground window on Windows, Linux X11 or macOS and capture it by window_id. On Wayland, inspect reports capabilities and observe requests a user-selected screenshot through the desktop portal. Visual capture requires individual consent. Screenshots may be sent to the configured provider; never capture sensitive information.";
     public string PermissionRequirements => """
         {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
         """;
     public string Schema => """
-        {"type":"object","properties":{"action":{"type":"string","enum":["inspect","screenshot"]},"window_id":{"type":"string","description":"Required for screenshot; copy the exact window_id from inspect."}},"required":["action"],"additionalProperties":false}
+        {"type":"object","properties":{"action":{"type":"string","enum":["inspect","screenshot","observe"]},"window_id":{"type":"string","description":"Required for screenshot; copy the exact window_id from inspect."}},"required":["action"],"additionalProperties":false}
         """;
 
     public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
@@ -24,10 +24,10 @@ internal sealed class ComputerScreenTool(IComputerDesktopService desktop, ICompu
         string action = ComputerDesktopToolSupport.ReadString(arguments, "action");
         return action switch
         {
-            "inspect" when arguments.EnumerateObject().Count() == 1 => new ComputerDesktopRequest(action),
+            "inspect" or "observe" when arguments.EnumerateObject().Count() == 1 => new ComputerDesktopRequest(action),
             "screenshot" when arguments.EnumerateObject().Count() == 2 =>
                 new ComputerDesktopRequest(action, WindowId: ComputerDesktopToolSupport.ReadWindowId(arguments)),
-            _ => throw new ArgumentException("Inspect requires only action; screenshot requires action and window_id.")
+            _ => throw new ArgumentException("Inspect and observe require only action; screenshot requires action and window_id.")
         };
     }
 }
@@ -154,6 +154,8 @@ internal static class ComputerDesktopToolSupport
                 writer.WriteStartObject();
                 writer.WriteString("action", result.Action);
                 writer.WriteString("window_id", result.WindowId);
+                writer.WriteString("backend", result.Backend ?? (OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "x11"));
+                writer.WriteBoolean("window_input_supported", result.WindowInputSupported);
                 writer.WriteString("window_title", result.WindowTitle);
                 writer.WriteString("application", result.Application);
                 writer.WriteNumber("width", result.Width);

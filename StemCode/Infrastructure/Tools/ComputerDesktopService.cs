@@ -6,7 +6,9 @@ internal sealed class ComputerDesktopService : IComputerDesktopService
 {
     private readonly IComputerDesktopService _backend = OperatingSystem.IsWindows()
         ? new WindowsComputerDesktopService()
-        : OperatingSystem.IsLinux() ? new LinuxComputerDesktopService()
+        : OperatingSystem.IsLinux() ? (WaylandComputerDesktopService.IsWayland(
+            Environment.GetEnvironmentVariable("XDG_SESSION_TYPE"), Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"))
+            ? new WaylandComputerDesktopService() : new LinuxComputerDesktopService())
         : OperatingSystem.IsMacOS() ? new MacComputerDesktopService()
         : new UnsupportedBackend();
 
@@ -29,6 +31,6 @@ internal sealed class ComputerDesktopService : IComputerDesktopService
     private sealed class UnsupportedBackend : IComputerDesktopService
     {
         public Task<ComputerDesktopResult> ExecuteAsync(ComputerDesktopRequest request, CancellationToken cancellationToken)
-            => throw new PlatformNotSupportedException("Computer tools require an interactive Windows, Linux X11, or macOS desktop.");
+            => throw new PlatformNotSupportedException("Computer tools require an interactive Windows, Linux X11/Wayland, or macOS desktop.");
     }
 }

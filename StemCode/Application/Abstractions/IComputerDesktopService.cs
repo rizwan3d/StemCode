@@ -9,4 +9,5 @@ internal sealed record ComputerDesktopRequest(string Action, int X = 0, int Y = 
     string? Text = null, string? WindowId = null, string? Direction = null, int Amount = 0);
 
 internal sealed record ComputerDesktopResult(string Action, int Width, int Height, int CursorX, int CursorY,
-    string WindowId, string WindowTitle, string Application, byte[]? ScreenshotPng = null);
+    string WindowId, string WindowTitle, string Application, byte[]? ScreenshotPng = null,
+    string? Backend = null, bool WindowInputSupported = true);

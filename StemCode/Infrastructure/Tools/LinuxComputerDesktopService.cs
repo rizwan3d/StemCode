@@ -8,8 +8,7 @@ namespace StemCode.Infrastructure.Tools;
 
 internal sealed class LinuxComputerDesktopService : IComputerDesktopService
 {
-    private const string Xdotool = "/usr/bin/xdotool";
-    private const string Import = "/usr/bin/import";
+    private static string Xdotool => ComputerProcess.FindSystemExecutable("xdotool");
 
     internal static bool IsLocalX11(string? display, string? session, string? wayland)
         => string.IsNullOrEmpty(wayland) &&
@@ -36,9 +35,7 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
                 if ((long)window.Width * window.Height > ComputerPngEncoder.MaxPixels)
                     throw new InvalidOperationException("Resize the window before capturing it.");
                 await VerifyAsync(window, token);
-                image = await ComputerProcess.RunAsync(Import,
-                    ["-limit", "memory", "64MiB", "-limit", "map", "64MiB", "-limit", "disk", "0", "-silent", "-window", window.Handle, "png:-"],
-                    ComputerPngEncoder.MaxEncodedBytes, token);
+                image = await CaptureAsync(window.Handle, token);
                 if (ComputerImageValidation.ReadPngDimensions(image) != (window.Width, window.Height))
                     throw new InvalidOperationException("The screenshot geometry does not match the approved window.");
                 await VerifyAsync(window, token);
@@ -93,6 +90,21 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
         }
         (int x, int y) = Cursor(window);
         return new ComputerDesktopResult(request.Action, window.Width, window.Height, x, y, window.Id, window.Title, window.Application, image);
+    }
+
+    private static async Task<byte[]> CaptureAsync(string handle, CancellationToken token)
+    {
+        string executable;
+        List<string> args = [];
+        try { executable = ComputerProcess.FindSystemExecutable("import"); }
+        catch (InvalidOperationException)
+        {
+            executable = ComputerProcess.FindSystemExecutable("magick");
+            args.Add("import");
+        }
+        args.AddRange(["-limit", "memory", "64MiB", "-limit", "map", "64MiB", "-limit", "disk", "0",
+            "-silent", "-window", handle, "png:-"]);
+        return await ComputerProcess.RunAsync(executable, args, ComputerPngEncoder.MaxEncodedBytes, token);
     }
 
     private sealed record Window(string Handle, uint Pid, int Width, int Height, string Title, string Application)

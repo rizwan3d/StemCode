@@ -728,6 +728,9 @@ internal sealed class RegistryBackedToolInvoker : IToolInvoker
 
     private TimeSpan GetToolTimeout(string toolName)
     {
+        if (toolName == AgentToolNames.ComputerScreen)
+            return TimeSpan.FromSeconds(70);
+
         if (toolName.StartsWith(AgentToolNames.McpToolPrefix, StringComparison.Ordinal) ||
             toolName.StartsWith(AgentToolNames.CustomToolPrefix, StringComparison.Ordinal))
         {

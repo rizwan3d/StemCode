@@ -39,7 +39,7 @@ internal sealed class ComputerCommandHandler(IComputerAccessSettings settings) :
             return Task.FromResult(ReplCommandResult.Continue(
                 $"Computer access for this project: {(status.Enabled ? "enabled" : "disabled")} (source: {status.Source}).\n" +
                 $"Project: {Format(status.Project)}; global: {Format(status.Global)}; environment fallback: {(status.EnvironmentEnabled ? "enabled" : "disabled")}.\n" +
-                "Existing automatic approval settings are preserved. Screenshots and input still require individual approval. An interactive Windows, Linux X11, or macOS session is required."));
+                "Existing automatic approval settings are preserved. Screenshots and input still require individual approval. An interactive Windows, Linux X11/Wayland, or macOS session (Wayland observation only) is required."));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException or ArgumentException)
         {

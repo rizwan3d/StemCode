@@ -1,18 +1,18 @@
 # StemCode computer integration
 
-StemCode provides optional local computer tools for interactive Windows, Linux X11 and macOS sessions. The same commands and approval policy apply to each backend. A vision-capable configured provider is required for visual feedback.
+StemCode provides optional local computer tools for interactive Windows, Linux X11, Linux Wayland and macOS sessions. The same commands and approval policy apply to each backend. A vision-capable configured provider is required for visual feedback.
 
 | Platform | Requirements |
 | --- | --- |
 | Windows | Interactive desktop session; native window and input APIs. |
-| Linux | Local X11 session, libX11, xdotool and ImageMagick's import executable in /usr/bin. Native Wayland and remote X11 are rejected. |
+| Linux | Local X11: libX11, xdotool and ImageMagick import or magick. Local Wayland: Python 3 with PyGObject, XDG Desktop Portal and a compositor-specific interactive Screenshot backend. Wayland supports visual observation, not automated input. Remote sessions are unsupported. |
 | macOS | Accessibility and Screen Recording permissions for StemCode or its host; system window/input APIs and screencapture. |
 
 No extra managed packages or remote control service are required. Headless sessions and secure desktops are unsupported. Linux packages must be installed by the user through their distribution's normal package manager. On macOS grant permissions in System Settings > Privacy & Security; restart the host if required.
 
 ## Linux distribution compatibility
 
-The Linux backend is distribution-independent: it requires an interactive local X11 session, an EWMH-compatible window manager with active-window and process metadata, libX11.so.6, and the executables /usr/bin/xdotool and /usr/bin/import. The following distributions are compatibility targets, not a list of individually certified desktop environments.
+The full-input Linux backend is distribution-independent: it requires an interactive local X11 session, an EWMH-compatible window manager with active-window and process metadata, libX11.so.6, xdotool, and ImageMagick import or magick. Helpers are resolved only in fixed system directories, not from the workspace or PATH. Wayland offers a separate portal-based observation backend. The following distributions are compatibility targets, not a list of individually certified desktop environments.
 
 | Distribution | Compatible desktop examples | Dependency package family |
 | --- | --- | --- |
@@ -36,7 +36,13 @@ test -x /usr/bin/xdotool && echo 'xdotool available'
 test -x /usr/bin/import && echo 'ImageMagick import available'
 ```
 
-A local X11 display generally has a name such as :0 or :1. Native Wayland, XWayland inside a Wayland session, remote X11, and headless servers are not supported by this backend. GNOME, KDE Plasma, COSMIC and other Wayland-based sessions are not compatible unless an actual supported X11 session is available. A distribution name alone does not guarantee compatibility. Other distributions may work if they meet the same requirements; interactive native testing is still pending.
+A local X11 display generally has a name such as :0 or :1. Native Wayland and XWayland inside a Wayland session do not use the X11 backend. GNOME, KDE Plasma, COSMIC, Sway, Hyprland and other Wayland environments can use the observation backend if their installed portal implements interactive Screenshot version 2 or later. No compositor-specific input workaround is attempted. Remote X11 and headless servers are not supported. A distribution name alone does not guarantee compatibility. Other distributions may work if they meet the same requirements; interactive native testing is still pending.
+
+### Native Wayland observation
+
+Enable access using the same project or global command. The tool `computer_screen` with `{"action":"inspect"}` reports the backend and whether window input is available. On Wayland, `{"action":"observe"}` requests an interactive desktop screenshot through the system portal. Select only the intended window or region if the compositor offers that option; cancel if it cannot exclude sensitive content. The capture is limited to four million pixels and four MiB of PNG. The portal may retain its screenshot file; StemCode does not delete arbitrary portal-returned files.
+
+The portal must support interactive screenshot requests. Desktop-specific behavior and package names vary by distribution and release. Install Python 3 with the distribution's PyGObject bindings and the appropriate desktop portal backend. On Wayland there is no verified window identifier, so all automated pointer and keyboard actions are explicitly rejected rather than falling back to XWayland or global input.
 
 ## Enable
 
@@ -73,7 +79,7 @@ Use an editing profile such as Build. Keep your existing automatic approval sett
 Remove-Item Env:STEMCODE_ENABLE_COMPUTER
 ```
 
-## Window-based workflow
+## Window-based workflow (Windows, X11, macOS)
 
 1. Enable access for the current project or globally, using the commands above.
 2. Ask StemCode to inspect the application. If prompted, approve the action. Focus the intended window within three seconds.
@@ -97,7 +103,7 @@ The identifier above is only an example; always copy the identifier returned by 
 
 ## Privacy and reliability
 
-Screenshots and input require one-time approval with deny as the default and no approval timeout. Automatic approval can remain enabled for ordinary tools and metadata-only inspection. A screenshot is an in-memory PNG attachment in the active conversation and may be sent to the configured provider. Image bytes are not stored as part of the tool's JSON result. Windows and Linux use in-memory capture; macOS uses a private temporary directory that is deleted after capture (a crash may leave files behind). Only the latest visual observation is retained in the request message list; earlier images are removed when replaced. Provider-side retention depends on the configured provider. Do not capture private data or enter credentials.
+Screenshots and input require one-time approval with deny as the default and no approval timeout. Automatic approval can remain enabled for ordinary tools and metadata-only inspection. A screenshot is an in-memory PNG attachment in the active conversation and may be sent to the configured provider. Image bytes are not stored as part of the tool's JSON result. Windows and Linux X11 use in-memory capture; Wayland reads the user-approved portal image without copying it to a new local file. macOS uses a private temporary directory that is deleted after capture (a crash may leave files behind). Only the latest visual observation is retained in the request message list; earlier images are removed when replaced. Provider-side retention depends on the configured provider. Do not capture private data or enter credentials.
 
 Window identity, foreground focus, pointer hit-testing and held keyboard modifiers are checked before input. These checks reduce accidental actions but are not an operating-system security boundary; focus can change while input is in flight. Some applications do not implement window rendering, so screenshots may be blank or fail. X11 is not an isolation boundary: occluded regions may render incorrectly. macOS requires a uniquely matched focused window; ambiguous windows fail closed. Window rendering is bounded to four million pixels and four MiB of encoded PNG, and a window message timeout limits waiting for an unresponsive application. Resize the window if necessary. After partial input failure, inspect before retrying.
 
