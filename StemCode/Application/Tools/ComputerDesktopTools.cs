@@ -5,7 +5,7 @@ using StemCode.Application.Tools.Serialization;
 
 namespace StemCode.Application.Tools;
 
-internal sealed class ComputerScreenTool(IComputerDesktopService desktop) : ITool
+internal sealed class ComputerScreenTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerScreen;
     public string Description => "Inspect the primary Windows desktop or capture a temporary local screenshot. Requires explicit desktop access and approval. The result contains metadata, not image pixels.";
@@ -17,7 +17,7 @@ internal sealed class ComputerScreenTool(IComputerDesktopService desktop) : IToo
         """;
 
     public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
-        => ComputerDesktopToolSupport.ExecuteAsync(context, desktop, cancellationToken, arguments =>
+        => ComputerDesktopToolSupport.ExecuteAsync(context, desktop, accessSettings, cancellationToken, arguments =>
         {
             string action = ComputerDesktopToolSupport.ReadString(arguments, "action");
             if (arguments.EnumerateObject().Count() != 1 || action is not ("inspect" or "screenshot"))
@@ -26,7 +26,7 @@ internal sealed class ComputerScreenTool(IComputerDesktopService desktop) : IToo
         });
 }
 
-internal sealed class ComputerInputTool(IComputerDesktopService desktop) : ITool
+internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerInput;
     public string Description => "Move or click the pointer, press a navigation key, or type short plain text on the primary Windows desktop. Requires explicit desktop access and approval. Never type credentials or interact with unrelated applications.";
@@ -44,7 +44,7 @@ internal sealed class ComputerInputTool(IComputerDesktopService desktop) : ITool
         """;
 
     public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
-        => ComputerDesktopToolSupport.ExecuteAsync(context, desktop, cancellationToken, Parse);
+        => ComputerDesktopToolSupport.ExecuteAsync(context, desktop, accessSettings, cancellationToken, Parse);
 
     internal static ComputerDesktopRequest Parse(JsonElement arguments)
     {
@@ -86,6 +86,10 @@ internal static class ComputerDesktopToolSupport
 {
     internal const string EnableVariable = "STEMCODE_ENABLE_COMPUTER";
 
+    internal static bool IsEnabled(IComputerAccessSettings? settings, string workspacePath)
+        => settings?.GetStatus(workspacePath).Enabled ??
+            string.Equals(Environment.GetEnvironmentVariable(EnableVariable), "1", StringComparison.Ordinal);
+
     internal static string ReadString(JsonElement arguments, string name)
     {
         if (!arguments.TryGetProperty(name, out JsonElement value) ||
@@ -95,7 +99,7 @@ internal static class ComputerDesktopToolSupport
     }
 
     internal static async Task<ToolResult> ExecuteAsync(
-        ToolExecutionContext context, IComputerDesktopService desktop, CancellationToken cancellationToken,
+        ToolExecutionContext context, IComputerDesktopService desktop, IComputerAccessSettings? accessSettings, CancellationToken cancellationToken,
         Func<JsonElement, ComputerDesktopRequest> parse)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -106,8 +110,8 @@ internal static class ComputerDesktopToolSupport
                 context.Session.AgentProfile.PermissionIntent.EditMode == AgentProfileEditMode.ReadOnly)
                 return ToolResultFactory.PermissionDenied("computer_restricted", "Computer tools are not available in planning or read-only profiles.");
 
-            if (!string.Equals(Environment.GetEnvironmentVariable(EnableVariable), "1", StringComparison.Ordinal))
-                return ToolResultFactory.PermissionDenied("computer_disabled", $"Desktop access is disabled. Set {EnableVariable}=1 before launching StemCode.");
+            if (!IsEnabled(accessSettings, context.Session.WorkspacePath))
+                return ToolResultFactory.PermissionDenied("computer_disabled", "Desktop access is disabled. Use /computer enable project or /computer enable global.");
 
             ComputerDesktopResult result = await desktop.ExecuteAsync(request, cancellationToken);
             if (result.ScreenshotPath is not null)

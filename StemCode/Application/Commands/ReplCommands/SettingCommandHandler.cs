@@ -48,7 +48,7 @@ internal sealed class SettingCommandHandler : IReplCommandHandler
 
     public string Description => "Open the StemCode settings picker for configurable session and workspace options.";
 
-    public string Usage => "/setting [model|profile|thinking|provider|budget|workspace|permissions|tools|summary]";
+    public string Usage => "/setting [model|profile|thinking|provider|budget|workspace|permissions|tools|computer|summary]";
 
     public async Task<ReplCommandResult> ExecuteAsync(
         ReplCommandContext context,
@@ -81,6 +81,7 @@ internal sealed class SettingCommandHandler : IReplCommandHandler
             "onboard" or "onboarding" => remainingArgumentText.Length == 0
                 ? await ExecuteCommandAsync("onboard", string.Empty, context, cancellationToken)
                 : ReplCommandResult.Continue("Usage: /setting onboarding", ReplFeedbackKind.Error),
+            "computer" => await ExecuteCommandAsync("computer", remainingArgumentText, context, cancellationToken),
             "budget" => await ExecuteCommandAsync("budget", remainingArgumentText, context, cancellationToken),
             "workspace" or "init" => await ExecuteCommandAsync("init", remainingArgumentText, context, cancellationToken),
             "permissions" or "permission" => remainingArgumentText.Length == 0
@@ -171,6 +172,10 @@ internal sealed class SettingCommandHandler : IReplCommandHandler
                         SettingCommandArea.Tools,
                         "Inspect MCP servers, custom tools, and dynamic tool status."),
                     new SelectionPromptOption<SettingCommandArea>(
+                        "Computer",
+                        SettingCommandArea.Computer,
+                        "Show desktop access status. Use /computer to change project or global access."),
+                    new SelectionPromptOption<SettingCommandArea>(
                         "Summary",
                         SettingCommandArea.Summary,
                         "Review provider, session, profile, thinking, reasoning effort, and model details.")
@@ -196,6 +201,7 @@ internal sealed class SettingCommandHandler : IReplCommandHandler
             SettingCommandArea.Workspace => await ExecuteCommandFromMenuAsync("init", string.Empty, context, cancellationToken),
             SettingCommandArea.Permissions => await RunPermissionsMenuAsync(context, returnToSettingsMenu: true, cancellationToken),
             SettingCommandArea.Tools => await PromptForToolsAsync(context, returnToSettingsMenu: true, cancellationToken),
+            SettingCommandArea.Computer => await ExecuteCommandFromMenuAsync("computer", "status", context, cancellationToken),
             _ => await PromptForSummaryAsync(context, returnToSettingsMenu: true, cancellationToken)
         };
     }
@@ -1218,6 +1224,7 @@ internal sealed class SettingCommandHandler : IReplCommandHandler
             "/setting permissions - Open permission settings for modes, sandbox, and session overrides.\n" +
             "/setting rules - Inspect effective permission rules in a picker.\n" +
             "/setting tools - Show MCP servers, custom tools, and dynamic tool status.\n" +
+            "/setting computer [status|enable|disable|reset] [project|global] - Manage desktop access.\n" +
             "/setting summary - Review provider, session, profile, thinking, reasoning effort, and model details.";
     }
 
@@ -1253,7 +1260,8 @@ internal sealed class SettingCommandHandler : IReplCommandHandler
         Workspace,
         Permissions,
         Tools,
-        Summary
+        Summary,
+        Computer
     }
 
     private enum SettingPermissionAction

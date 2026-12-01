@@ -18,6 +18,7 @@ internal sealed class ToolPermissionEvaluator
         [".git", ".stemcode"],
         StringComparer.OrdinalIgnoreCase);
 
+    private readonly IComputerAccessSettings? _computerAccessSettings;
     private readonly MemorySettings _memorySettings;
     private readonly PermissionSettings _settings;
     private readonly IWorkspaceRootProvider _workspaceRootProvider;
@@ -25,11 +26,13 @@ internal sealed class ToolPermissionEvaluator
     public ToolPermissionEvaluator(
         IWorkspaceRootProvider workspaceRootProvider,
         PermissionSettings settings,
-        MemorySettings? memorySettings = null)
+        MemorySettings? memorySettings = null,
+        IComputerAccessSettings? computerAccessSettings = null)
     {
         _workspaceRootProvider = workspaceRootProvider;
         _settings = settings;
         _memorySettings = memorySettings ?? new MemorySettings();
+        _computerAccessSettings = computerAccessSettings;
     }
 
     public PermissionEvaluationResult Evaluate(
@@ -72,8 +75,8 @@ internal sealed class ToolPermissionEvaluator
         {
             if (_settings.AutoApproveAllTools)
                 return PermissionEvaluationResult.Denied("computer_automatic_approval_blocked", "Desktop tools require interactive approval; automatic tool approval must be disabled.");
-            if (!string.Equals(Environment.GetEnvironmentVariable(ComputerDesktopToolSupport.EnableVariable), "1", StringComparison.Ordinal))
-                return PermissionEvaluationResult.Denied("computer_disabled", "Desktop access is disabled. Enable it explicitly before launching StemCode.");
+            if (!ComputerDesktopToolSupport.IsEnabled(_computerAccessSettings, context.ToolExecutionContext.Session.WorkspacePath))
+                return PermissionEvaluationResult.Denied("computer_disabled", "Desktop access is disabled. Use /computer enable project or /computer enable global.");
             AddSubject(subjects, context.ToolExecutionContext.Arguments.GetRawText());
         }
 

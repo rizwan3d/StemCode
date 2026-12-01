@@ -71,6 +71,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ICodeIntelligenceService, LspCodeIntelligenceService>();
         services.AddSingleton<IHeadlessBrowserService, HeadlessBrowserService>();
         services.AddSingleton<IComputerDesktopService, WindowsComputerDesktopService>();
+        services.AddSingleton<IComputerAccessSettings, ComputerAccessSettings>();
         services.AddSingleton<IWorkspaceSystemPromptProvider, WorkspaceSystemPromptProvider>();
         services.AddSingleton<IWorkspaceAgentProfilePromptProvider, WorkspaceAgentProfilePromptProvider>();
         services.AddSingleton<IWorkspaceInstructionsProvider, WorkspaceInstructionsProvider>();
