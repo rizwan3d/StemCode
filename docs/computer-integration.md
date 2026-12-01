@@ -10,6 +10,34 @@ StemCode provides optional local computer tools for interactive Windows, Linux X
 
 No extra managed packages or remote control service are required. Headless sessions and secure desktops are unsupported. Linux packages must be installed by the user through their distribution's normal package manager. On macOS grant permissions in System Settings > Privacy & Security; restart the host if required.
 
+## Linux distribution compatibility
+
+The Linux backend is distribution-independent: it requires an interactive local X11 session, an EWMH-compatible window manager with active-window and process metadata, libX11.so.6, and the executables /usr/bin/xdotool and /usr/bin/import. The following distributions are compatibility targets, not a list of individually certified desktop environments.
+
+| Distribution | Compatible desktop examples | Dependency package family |
+| --- | --- | --- |
+| Ubuntu | Xubuntu (Xfce), or an available Xorg session | APT |
+| Debian | Xfce, MATE, LXQt on X11 | APT |
+| Linux Mint | Cinnamon, MATE, Xfce on X11 | APT |
+| MX Linux | Xfce on X11 | APT |
+| Zorin OS | An available Xorg session | APT |
+| Pop!_OS | Releases or alternate desktop sessions using X11 | APT |
+| Fedora | Xfce or MATE on X11 | DNF |
+| Arch Linux | Xfce, MATE, LXQt on X11 | Pacman |
+| Manjaro | Xfce or another X11 session | Pacman |
+| EndeavourOS | Xfce or another X11 session | Pacman |
+| openSUSE Leap / Tumbleweed | Xfce or another X11 session | Zypper |
+
+Install the distribution's packages providing xdotool, ImageMagick (including import), and libX11. Package names and available desktop sessions vary by release. Check the runtime requirements without changing any system settings:
+
+```sh
+printf 'Session: %s\nDisplay: %s\n' "$XDG_SESSION_TYPE" "$DISPLAY"
+test -x /usr/bin/xdotool && echo 'xdotool available'
+test -x /usr/bin/import && echo 'ImageMagick import available'
+```
+
+A local X11 display generally has a name such as :0 or :1. Native Wayland, XWayland inside a Wayland session, remote X11, and headless servers are not supported by this backend. GNOME, KDE Plasma, COSMIC and other Wayland-based sessions are not compatible unless an actual supported X11 session is available. A distribution name alone does not guarantee compatibility. Other distributions may work if they meet the same requirements; interactive native testing is still pending.
+
 ## Enable
 
 Computer access is disabled by default. In the StemCode interactive shell, use:
