@@ -50,7 +50,8 @@ internal static class ApplicationSettingsFactory
             systemPrompt,
             requestTimeout,
             Math.Max(0, conversation.MaxHistoryTurns),
-            Math.Max(0, conversation.MaxToolRoundsPerTurn));
+            Math.Max(0, conversation.MaxToolRoundsPerTurn),
+            ExactSystemPrompt: conversation.SystemPromptMode == ConversationSystemPromptMode.Exact);
     }
 
     private static string? CreateSystemPrompt(ConversationOptions conversation)
@@ -61,6 +62,9 @@ internal static class ApplicationSettingsFactory
             ConversationSystemPromptMode.Custom => string.IsNullOrWhiteSpace(conversation.SystemPrompt)
                 ? null
                 : ConversationOptions.CreateSystemPrompt(conversation.SystemPrompt),
+            ConversationSystemPromptMode.Exact => string.IsNullOrWhiteSpace(conversation.SystemPrompt)
+                ? null
+                : conversation.SystemPrompt,
             ConversationSystemPromptMode.StemCode => ConversationOptions.CreateSystemPrompt(
                 ConversationOptions.DefaultSystemPrompt),
             _ => string.IsNullOrWhiteSpace(conversation.SystemPrompt)

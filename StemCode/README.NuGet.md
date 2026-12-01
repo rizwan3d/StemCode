@@ -42,19 +42,24 @@ ConversationTurnResult result = await client.RunTurnAsync("Build a TODO app");
 Console.WriteLine(result.ResponseText);
 ```
 
-Create a client without any built-in StemCode tools by omitting `UseBuildTool()`.
-The agent can answer normally, but it cannot call repository editing, file,
-shell, browser, planning, memory, code intelligence, or subagent tools unless
-you add tools yourself.
+SDK clients are tool-free by default. Omitting `UseBuildTool()` selects the
+neutral `sdk` profile: it has no tools, coding-agent instructions, workspace
+context, MCP tools, or custom tools. `WithoutTools()` and `WithoutProfile()`
+make that choice explicit and can reset a previously selected profile.
 
-SDK clients start with no configured base system prompt. Add one explicitly
-with `WithSystemPrompt(...)`, or opt into StemCode's built-in coding-agent
-prompt with `UseStemCodeSystemPrompt()`:
+SDK clients start with no configured base system prompt. `WithSystemPrompt(...)`
+and `WithExactSystemPrompt(...)` send the supplied prompt without StemCode
+identity/profile/workspace composition. Opt into StemCode's coding-agent prompt
+with `UseStemCodeSystemPrompt()`:
 
 ```csharp
 await using StemCodeClient client = StemCodeClient.CreateBuilder()
     .UseAnthropic(apiKey, "claude-opus-4-8")
-    .WithSystemPrompt("Follow this product team's engineering conventions.")
+    .WithoutTools()
+    .WithExactSystemPrompt("You are a clinical note generator.")
+    .WithThinkingEnabled(false)
+    .WithReasoningEffort(ReasoningEffort.None)
+    .UseInMemoryStorage()
     .Build();
 
 await using StemCodeClient stemCodePromptClient = StemCodeClient.CreateBuilder()
@@ -62,6 +67,13 @@ await using StemCodeClient stemCodePromptClient = StemCodeClient.CreateBuilder()
     .UseStemCodeSystemPrompt()
     .Build();
 ```
+
+Use `UseProfile(new AgentProfile { ... })` for a programmatic profile. The
+builder also exposes `ConfigureRequest(...)` for final request transforms and
+`OnRequestPrepared(...)` for safe prompt-free diagnostics (provider, endpoint,
+model, tool count, reasoning effort, and thinking mode). For sensitive or
+ephemeral workloads, use `UseInMemoryStorage()`, or the narrower
+`DisableConversationPersistence()` and `DisableEventLogging()` switches.
 
 SDK observability is opt-in. Configure logging with the standard
 `Microsoft.Extensions.Logging` builder, enable tracing with

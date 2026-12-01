@@ -15,17 +15,20 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
 
     private readonly IConversationProviderHttpExecutor _httpExecutor;
     private readonly ConversationProviderRequestPayloadFactory _payloadFactory;
+    private readonly ConversationProviderResponseNormalizer _responseNormalizer;
     private readonly IStemCodeEnterpriseCredentialService? _stemCodeEnterpriseCredentialService;
     private readonly ProviderRequestProjectHeaderProvider? _providerRequestProjectHeaderProvider;
 
     public OpenAiCompatibleConversationProviderAdapter(
         IConversationProviderHttpExecutor httpExecutor,
         ConversationProviderRequestPayloadFactory payloadFactory,
+        ConversationProviderResponseNormalizer? responseNormalizer = null,
         IStemCodeEnterpriseCredentialService? stemCodeEnterpriseCredentialService = null,
         ProviderRequestProjectHeaderProvider? providerRequestProjectHeaderProvider = null)
     {
         _httpExecutor = httpExecutor;
         _payloadFactory = payloadFactory;
+        _responseNormalizer = responseNormalizer ?? new ConversationProviderResponseNormalizer();
         _stemCodeEnterpriseCredentialService = stemCodeEnterpriseCredentialService;
         _providerRequestProjectHeaderProvider = providerRequestProjectHeaderProvider;
     }
@@ -34,10 +37,16 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
         ConversationProviderRequest request,
         CancellationToken cancellationToken)
     {
-        OpenAiChatCompletionRequest payload = _payloadFactory.BuildChatCompletionRequest(request);
-        string requestBody = JsonSerializer.Serialize(
-            payload,
-            OpenAiConversationJsonContext.Default.OpenAiChatCompletionRequest);
+        bool useResponses = request.ProviderProfile.ProviderKind == ProviderKind.OpenAi &&
+            request.ProviderProfile.OpenAiTransport == OpenAiTransport.Responses;
+        string requestBody = useResponses
+            ? JsonSerializer.Serialize(
+                _payloadFactory.BuildResponsesRequest(request),
+                OpenAiConversationJsonContext.Default.OpenAiResponsesRequest)
+            : JsonSerializer.Serialize(
+                _payloadFactory.BuildChatCompletionRequest(request),
+                OpenAiConversationJsonContext.Default.OpenAiChatCompletionRequest);
+        string path = useResponses ? "responses" : "chat/completions";
         Uri baseUri = request.ProviderProfile.ResolveBaseUri();
         string authorizationValue = request.ApiKey;
         bool usesStemCodeEnterpriseCredentials = _stemCodeEnterpriseCredentialService?.CanResolve(request.ApiKey) == true;
@@ -58,6 +67,7 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
                 request.ProviderProfile.ProviderKind,
                 () => CreateHttpRequest(
                     baseUri,
+                    path,
                     request.ProviderProfile.ProviderKind,
                     authorizationValue,
                     requestBody,
@@ -72,29 +82,37 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
                     authorizationValue = credential.AccessToken;
                     return true;
                 },
-                onRetryAsync: request.OnProviderRetryAsync);
+                normalizeResponseBody: useResponses ? _responseNormalizer.NormalizeOpenAiResponsesBody : null,
+                onRetryAsync: request.OnProviderRetryAsync,
+                readResponseBodyAsync: useResponses ? OpenAiResponsesEventStreamParser.ReadResponseBodyAsync : null,
+                onAssistantMessageChunkAsync: useResponses ? request.OnAssistantMessageChunkAsync : null);
         }
 
         return await _httpExecutor.ExecuteAsync(
             request.ProviderProfile.ProviderKind,
             () => CreateHttpRequest(
                 baseUri,
+                path,
                 request.ProviderProfile.ProviderKind,
                 authorizationValue,
                 requestBody,
                 usesStemCodeEnterpriseCredentials),
             cancellationToken,
-            onRetryAsync: request.OnProviderRetryAsync);
+            normalizeResponseBody: useResponses ? _responseNormalizer.NormalizeOpenAiResponsesBody : null,
+            onRetryAsync: request.OnProviderRetryAsync,
+            readResponseBodyAsync: useResponses ? OpenAiResponsesEventStreamParser.ReadResponseBodyAsync : null,
+            onAssistantMessageChunkAsync: useResponses ? request.OnAssistantMessageChunkAsync : null);
     }
 
     private HttpRequestMessage CreateHttpRequest(
         Uri baseUri,
+        string path,
         ProviderKind providerKind,
         string apiKey,
         string requestBody,
         bool usesStemCodeEnterpriseCredentials)
     {
-        HttpRequestMessage httpRequest = new(HttpMethod.Post, new Uri(baseUri, "chat/completions"));
+        HttpRequestMessage httpRequest = new(HttpMethod.Post, new Uri(baseUri, path));
         httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         string requestTitle =
             ProviderRequestProjectHeaderProvider.GetConfiguredTitle() ??

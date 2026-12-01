@@ -201,6 +201,7 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
     private readonly HeadlessRunOverrides _headlessRunOverrides;
     private readonly StemCode.Application.Services.IOutputStyleService? _outputStyleService;
     private readonly CodebaseIndexSettings _codebaseIndexSettings;
+    private readonly IReadOnlyList<IConversationRequestTransformer> _requestTransformers;
     private readonly ILogger<AgentConversationPipeline> _logger;
 
     public AgentConversationPipeline(
@@ -226,7 +227,8 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
         CodebaseIndexSettings? codebaseIndexSettings = null,
         ISessionEventLogService? sessionEventLogService = null,
         HeadlessRunOverrides? headlessRunOverrides = null,
-        StemCode.Application.Services.IOutputStyleService? outputStyleService = null)
+        StemCode.Application.Services.IOutputStyleService? outputStyleService = null,
+        IEnumerable<IConversationRequestTransformer>? requestTransformers = null)
     {
         _timeProvider = timeProvider;
         _tokenEstimator = tokenEstimator;
@@ -251,6 +253,7 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
         _sessionEventLogService = sessionEventLogService;
         _headlessRunOverrides = headlessRunOverrides ?? HeadlessRunOverrides.None;
         _outputStyleService = outputStyleService;
+        _requestTransformers = requestTransformers?.ToArray() ?? [];
         _logger = logger;
     }
 
@@ -354,9 +357,14 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
                 pendingTurn.TurnId,
                 session,
                 messages,
-                AppendHeadlessSystemPrompt(
-                    PlanningModePolicy.CreateToolDrivenConversationSystemPrompt(preparedTurn.ProfileSystemPrompt),
-                    session),
+                preparedTurn.Settings.ExactSystemPrompt
+                    ? preparedTurn.ProfileSystemPrompt
+                    : AppendHeadlessSystemPrompt(
+                        preparedTurn.AvailableToolNames.Contains(AgentToolNames.PlanningMode) ||
+                        preparedTurn.AvailableToolNames.Contains(AgentToolNames.UpdatePlan)
+                            ? PlanningModePolicy.CreateToolDrivenConversationSystemPrompt(preparedTurn.ProfileSystemPrompt)
+                            : preparedTurn.ProfileSystemPrompt,
+                        session),
                 preparedTurn.AvailableToolDefinitions,
                 preparedTurn.AvailableToolNames,
                 ConversationExecutionPhase.Execution,
@@ -432,15 +440,19 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
                 "Conversation cannot start because the API key is missing.");
 
         ConversationSettings settings = _configurationAccessor.GetSettings();
-        string? baseSystemPrompt = await CreateBaseSystemPromptAsync(
-            settings.SystemPrompt,
-            session,
-            cancellationToken);
-        string? profileSystemPrompt = await CreateProfileSystemPromptAsync(
-            baseSystemPrompt,
-            normalizedInput,
-            session,
-            cancellationToken);
+        string? baseSystemPrompt = settings.ExactSystemPrompt || !session.AgentProfile.IncludeWorkspaceContext
+            ? settings.SystemPrompt
+            : await CreateBaseSystemPromptAsync(
+                settings.SystemPrompt,
+                session,
+                cancellationToken);
+        string? profileSystemPrompt = settings.ExactSystemPrompt
+            ? baseSystemPrompt
+            : await CreateProfileSystemPromptAsync(
+                baseSystemPrompt,
+                normalizedInput,
+                session,
+                cancellationToken);
         IReadOnlyList<ToolDefinition> availableToolDefinitions = GetProfileToolDefinitions(session);
         IReadOnlySet<string> availableToolNames = availableToolDefinitions
             .Select(static definition => definition.Name)
@@ -767,7 +779,7 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
         return _toolRegistry.GetToolDefinitions()
             .Where(definition =>
                 (enabledTools.Contains(definition.Name) ||
-                 IsDynamicTool(definition.Name)) &&
+                 (session.AgentProfile.AllowDynamicTools && IsDynamicTool(definition.Name))) &&
                 !hiddenTools.Contains(definition.Name))
             .ToArray();
     }
@@ -826,6 +838,18 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
         ReplSessionContext session,
         CancellationToken cancellationToken)
     {
+        if (!session.AgentProfile.IncludeWorkspaceContext)
+        {
+            string?[] isolatedSections = [basePrompt, session.AgentProfile.SystemPrompt];
+            string[] isolated = isolatedSections
+                .Where(static section => !string.IsNullOrWhiteSpace(section))
+                .Select(static section => section!.Trim())
+                .ToArray();
+            return isolated.Length == 0
+                ? null
+                : string.Join($"{Environment.NewLine}{Environment.NewLine}", isolated);
+        }
+
         string? workspaceProfilePrompt = await _workspaceAgentProfilePromptProvider.LoadAsync(
             session,
             cancellationToken);
@@ -1978,6 +2002,13 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
                     progressSink.ReportProviderRetryAsync(retryProgress, retryCancellationToken),
                 ThinkingMode: session.ThinkingMode,
                 ShowThinking: session.ShowThinking);
+
+            foreach (IConversationRequestTransformer transformer in _requestTransformers)
+            {
+                request = transformer.Transform(request)
+                    ?? throw new InvalidOperationException(
+                        $"Request transformer '{transformer.GetType().FullName}' returned null.");
+            }
 
             telemetry.AddEstimatedInputTokens(EstimateInputTokens(request));
             string modelRequestId = CreateStableTrajectoryId(

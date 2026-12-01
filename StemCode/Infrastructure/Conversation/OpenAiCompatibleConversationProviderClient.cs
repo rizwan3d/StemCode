@@ -62,6 +62,7 @@ internal sealed class OpenAiCompatibleConversationProviderClient : IConversation
         _openAiCompatibleAdapter = new OpenAiCompatibleConversationProviderAdapter(
             httpExecutor,
             payloadFactory,
+            responseNormalizer,
             stemCodeEnterpriseCredentialService,
             providerRequestProjectHeaderProvider);
     }

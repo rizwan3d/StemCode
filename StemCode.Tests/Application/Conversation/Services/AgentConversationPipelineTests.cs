@@ -18,6 +18,80 @@ namespace StemCode.Tests.Application.Conversation.Services;
 public sealed class AgentConversationPipelineTests
 {
     [Fact]
+    public async Task ProcessAsync_Should_SendExactPromptWithoutToolsWorkspaceOrReasoning_ForNeutralSdkProfile()
+    {
+        const string exactPrompt = "You are a clinical note generator.";
+        StemCode.Sdk.AgentProfile profile = new()
+        {
+            Name = "sdk",
+            Description = "Neutral SDK profile.",
+            EnabledTools = new HashSet<string>(StringComparer.Ordinal),
+            AllowDynamicTools = false,
+            IncludeWorkspaceContext = false
+        };
+        ReplSessionContext session = CreateSession(profile);
+
+        Mock<IApiKeySecretStore> secretStore = new(MockBehavior.Strict);
+        secretStore.Setup(store => store.LoadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-key");
+        Mock<IConversationConfigurationAccessor> configurationAccessor = new(MockBehavior.Strict);
+        configurationAccessor.Setup(accessor => accessor.GetSettings())
+            .Returns(new ConversationSettings(
+                exactPrompt,
+                TimeSpan.FromSeconds(30),
+                12,
+                32,
+                ExactSystemPrompt: true));
+        Mock<IToolRegistry> toolRegistry = new(MockBehavior.Strict);
+        toolRegistry.Setup(registry => registry.GetToolDefinitions())
+            .Returns([
+                CreateToolDefinition(AgentToolNames.ShellCommand),
+                CreateToolDefinition("custom_sensitive_tool"),
+                CreateToolDefinition("mcp_workspace_tool")
+            ]);
+
+        ConversationProviderRequest? sentRequest = null;
+        Mock<IConversationProviderClient> providerClient = new(MockBehavior.Strict);
+        providerClient.Setup(client => client.SendAsync(
+                It.IsAny<ConversationProviderRequest>(),
+                It.IsAny<CancellationToken>()))
+            .Returns<ConversationProviderRequest, CancellationToken>((request, _) =>
+            {
+                sentRequest = request;
+                return Task.FromResult(new ConversationProviderPayload(
+                    ProviderKind.OpenAiCompatible,
+                    """{ "choices": [] }""",
+                    "resp_1"));
+            });
+        Mock<IConversationResponseMapper> responseMapper = new(MockBehavior.Strict);
+        responseMapper.Setup(mapper => mapper.Map(It.IsAny<ConversationProviderPayload>()))
+            .Returns(new ConversationResponse("Done.", [], "resp_1"));
+
+        AgentConversationPipeline sut = CreateSut(
+            TimeProvider.System,
+            new HeuristicTokenEstimator(),
+            secretStore.Object,
+            providerClient.Object,
+            responseMapper.Object,
+            new Mock<IToolExecutionPipeline>(MockBehavior.Strict).Object,
+            toolRegistry.Object,
+            configurationAccessor.Object,
+            workspaceSystemPromptProvider: new FixedWorkspaceSystemPromptProvider("Injected identity"),
+            workspaceAgentProfilePromptProvider: new FixedWorkspaceAgentProfilePromptProvider("Injected profile"),
+            workspaceInstructionsProvider: new FixedWorkspaceInstructionsProvider("Injected workspace"),
+            lessonMemoryService: new FixedLessonMemoryService("Injected memory"),
+            outputStyleService: new FixedOutputStyleService("Injected style"));
+
+        await ProcessAsync(sut, "Create the note.", session);
+
+        sentRequest.Should().NotBeNull();
+        sentRequest!.SystemPrompt.Should().Be(exactPrompt);
+        sentRequest.AvailableTools.Should().BeEmpty();
+        sentRequest.ReasoningEffort.Should().BeNull();
+        sentRequest.ThinkingMode.Should().Be(ThinkingModeOptions.Off);
+    }
+
+    [Fact]
     public async Task ProcessAsync_Should_ApplyHeadlessOverrides_ToToolsAndSystemPrompt()
     {
         ReplSessionContext session = CreateSession();
@@ -543,7 +617,10 @@ public sealed class AgentConversationPipelineTests
         Mock<IToolRegistry> toolRegistry = new(MockBehavior.Strict);
         toolRegistry
             .Setup(registry => registry.GetToolDefinitions())
-            .Returns([]);
+            .Returns([
+                CreateToolDefinition(AgentToolNames.PlanningMode),
+                CreateToolDefinition(AgentToolNames.UpdatePlan)
+            ]);
 
         List<ConversationProviderRequest> requests = [];
         Mock<IConversationProviderClient> providerClient = new(MockBehavior.Strict);
@@ -1268,7 +1345,10 @@ public sealed class AgentConversationPipelineTests
         Mock<IToolRegistry> toolRegistry = new(MockBehavior.Strict);
         toolRegistry
             .Setup(registry => registry.GetToolDefinitions())
-            .Returns([]);
+            .Returns([
+                CreateToolDefinition(AgentToolNames.PlanningMode),
+                CreateToolDefinition(AgentToolNames.UpdatePlan)
+            ]);
 
         List<ConversationProviderRequest> requests = [];
         Mock<IConversationProviderClient> providerClient = new(MockBehavior.Strict);

@@ -252,6 +252,7 @@ public enum ConversationSystemPromptMode
 {
     None,
     Custom,
+    Exact,
     StemCode
 }
 

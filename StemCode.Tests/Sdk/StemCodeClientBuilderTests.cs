@@ -3,8 +3,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using System.Diagnostics;
 using System.Reflection;
+using System.Text.Json;
 using StemCode.Application.Abstractions;
 using StemCode.Application.Backend;
+using StemCode.Application.Models;
 using StemCode.Application.Profiles;
 using StemCode.Domain.Models;
 using StemCode.Infrastructure.Configuration;
@@ -96,6 +98,58 @@ public sealed class StemCodeClientBuilderTests
     }
 
     [Fact]
+    public void Build_Should_DefaultToNeutralToolFreeProfile()
+    {
+        StemCodeClientBuilder builder = StemCodeClient.CreateBuilder()
+            .UseOllama();
+
+        InvokeBuildArgs(builder).Should().ContainInOrder("--profile", "sdk");
+        InspectSdkServices(builder, serviceProvider =>
+        {
+            IAgentProfile profile = serviceProvider
+                .GetRequiredService<IAgentProfileResolver>()
+                .Resolve("sdk");
+
+            profile.EnabledTools.Should().BeEmpty();
+            profile.AllowDynamicTools.Should().BeFalse();
+            profile.IncludeWorkspaceContext.Should().BeFalse();
+            profile.SystemPrompt.Should().BeNull();
+        });
+    }
+
+    [Fact]
+    public void WithoutTools_Should_ResetAnExplicitBuildProfile()
+    {
+        StemCodeClientBuilder builder = StemCodeClient.CreateBuilder()
+            .UseOllama()
+            .UseBuildTool()
+            .WithoutTools();
+
+        InvokeBuildArgs(builder).Should().ContainInOrder("--profile", "sdk");
+    }
+
+    [Fact]
+    public void ThinkingAndReasoningEffort_Should_BeConfiguredIndependently()
+    {
+        StemCodeClientBuilder builder = StemCodeClient.CreateBuilder()
+            .UseOllama()
+            .WithThinkingEnabled(false)
+            .WithReasoningEffort(ReasoningEffort.Low);
+
+        InvokeBuildArgs(builder).Should().ContainInOrder("--thinking", ThinkingModeOptions.Off);
+        InspectSdkServices(builder, serviceProvider =>
+        {
+            AgentConfiguration? configuration = serviceProvider
+                .GetRequiredService<IAgentConfigurationStore>()
+                .LoadAsync(CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+
+            configuration!.ReasoningEffort.Should().Be(ReasoningEffortOptions.Low);
+        });
+    }
+
+    [Fact]
     public void Build_Should_DefaultSdkConversationToNoSystemPrompt()
     {
         ConversationOptions conversation = ResolveSdkConversationOptions(
@@ -135,8 +189,90 @@ public sealed class StemCodeClientBuilderTests
                 .UseOllama()
                 .WithSystemPrompt("  Follow SDK caller rules.  "));
 
-        conversation.SystemPromptMode.Should().Be(ConversationSystemPromptMode.Custom);
+        conversation.SystemPromptMode.Should().Be(ConversationSystemPromptMode.Exact);
         conversation.SystemPrompt.Should().Be("Follow SDK caller rules.");
+    }
+
+    [Fact]
+    public void WithExactSystemPrompt_Should_NotComposeStemCodeIdentity()
+    {
+        const string prompt = "  You are a clinical note generator.\n";
+        ApplicationOptions options = ResolveSdkApplicationOptions(
+            StemCodeClient.CreateBuilder()
+                .UseOllama()
+                .WithExactSystemPrompt(prompt));
+
+        ConversationSettings settings = ApplicationSettingsFactory.CreateConversationSettings(options);
+
+        settings.ExactSystemPrompt.Should().BeTrue();
+        settings.SystemPrompt.Should().Be(prompt);
+        settings.SystemPrompt.Should().NotContain("StemCode");
+    }
+
+    [Fact]
+    public void UseProfile_Should_RegisterCustomProfileAndMemoryOnlyStorage()
+    {
+        AgentProfile profile = new()
+        {
+            Name = "clinical-note",
+            Description = "Clinical note generation.",
+            SystemPrompt = "Generate a clinical note.",
+            EnabledTools = new HashSet<string>(StringComparer.Ordinal),
+            Persistence = PersistenceMode.MemoryOnly
+        };
+
+        InspectSdkServices(
+            StemCodeClient.CreateBuilder().UseOllama().UseProfile(profile),
+            serviceProvider =>
+            {
+                serviceProvider.GetRequiredService<IAgentProfileResolver>()
+                    .Resolve("clinical-note")
+                    .Should().BeSameAs(profile);
+                serviceProvider.GetRequiredService<IConversationSectionStore>()
+                    .GetType().Name.Should().Be("InMemoryConversationSectionStore");
+                serviceProvider.GetRequiredService<ISessionEventLogService>()
+                    .GetStoragePath("section").Should().BeEmpty();
+            });
+    }
+
+    [Fact]
+    public void ConfigureRequestAndDiagnostics_Should_SeeFinalPromptFreeMetadata()
+    {
+        PreparedRequestMetadata? observed = null;
+        InspectSdkServices(
+            StemCodeClient.CreateBuilder()
+                .UseOllama(model: "test-model")
+                .ConfigureRequest(request => request with
+                {
+                    AvailableTools = [],
+                    ReasoningEffort = null
+                })
+                .OnRequestPrepared(metadata => observed = metadata),
+            serviceProvider =>
+            {
+                IConversationRequestTransformer transformer = serviceProvider
+                    .GetRequiredService<IConversationRequestTransformer>();
+                ConversationProviderRequest request = new(
+                    new AgentProviderProfile(ProviderKind.Ollama, "http://localhost:11434/v1"),
+                    "local",
+                    "test-model",
+                    [],
+                    "secret prompt",
+                    [new ToolDefinition("shell", "Shell", JsonDocument.Parse("{}").RootElement)],
+                    ReasoningEffort: ReasoningEffortOptions.High,
+                    ThinkingMode: ThinkingModeOptions.On);
+
+                ConversationProviderRequest transformed = transformer.Transform(request);
+
+                transformed.AvailableTools.Should().BeEmpty();
+                transformed.ReasoningEffort.Should().BeNull();
+            });
+
+        observed.Should().NotBeNull();
+        observed!.Model.Should().Be("test-model");
+        observed.ToolCount.Should().Be(0);
+        observed.ReasoningEffort.Should().BeNull();
+        observed.ToString().Should().NotContain("secret prompt");
     }
 
     [Fact]

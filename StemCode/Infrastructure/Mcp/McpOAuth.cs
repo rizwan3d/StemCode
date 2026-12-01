@@ -74,7 +74,9 @@ internal sealed class McpOAuthTokenStore
 
         try
         {
-            McpOAuthTokens? tokens = JsonSerializer.Deserialize<McpOAuthTokens>(json);
+            McpOAuthTokens? tokens = JsonSerializer.Deserialize(
+                json,
+                McpOAuthJsonContext.Default.McpOAuthTokens);
             return string.IsNullOrWhiteSpace(tokens?.AccessToken) ? null : tokens;
         }
         catch (JsonException)
@@ -87,7 +89,7 @@ internal sealed class McpOAuthTokenStore
     {
         return _credentialStore.SaveAsync(
             CreateReference(serverName, serverUrl),
-            JsonSerializer.Serialize(tokens),
+            JsonSerializer.Serialize(tokens, McpOAuthJsonContext.Default.McpOAuthTokens),
             cancellationToken);
     }
 

@@ -1038,6 +1038,40 @@ public sealed class OpenAiCompatibleConversationProviderClientTests
     }
 
     [Fact]
+    public async Task SendAsync_Should_UseResponsesTransport_When_OpenAiResponsesIsSelected()
+    {
+        RecordingHandler handler = new("""
+            {
+              "id": "resp_responses",
+              "output": [
+                {
+                  "type": "message",
+                  "content": [{ "type": "output_text", "text": "Done." }]
+                }
+              ]
+            }
+            """);
+        OpenAiCompatibleConversationProviderClient sut = CreateSut(new HttpClient(handler));
+
+        await sut.SendAsync(
+            new ConversationProviderRequest(
+                new AgentProviderProfile(
+                    ProviderKind.OpenAi,
+                    null,
+                    OpenAiTransport.Responses),
+                "test-key",
+                "gpt-5.4",
+                [ConversationRequestMessage.User("Use Responses.")],
+                "You are helpful.",
+                []),
+            CancellationToken.None);
+
+        handler.RequestUri.Should().Be(new Uri("https://api.openai.com/v1/responses"));
+        handler.RequestBody.Should().Contain("\"input\"");
+        handler.RequestBody.Should().NotContain("\"messages\"");
+    }
+
+    [Fact]
     public async Task SendAsync_Should_SerializeChatCompletionUserAttachments_AsContentParts()
     {
         RecordingHandler handler = new("""

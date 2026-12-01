@@ -14,6 +14,15 @@ public interface IAgentProfile
 
     IReadOnlySet<string> EnabledTools { get; }
 
+    /// <summary>Whether unlisted custom and MCP tools may be exposed.</summary>
+    bool AllowDynamicTools => true;
+
+    /// <summary>
+    /// Whether workspace instructions, profile overrides, skills, memory, and
+    /// session state may be appended to this profile's prompt.
+    /// </summary>
+    bool IncludeWorkspaceContext => true;
+
     AgentProfilePermissionOverlay PermissionIntent { get; }
 
     /// <summary>

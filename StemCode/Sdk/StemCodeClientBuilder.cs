@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using StemCode.Application.Abstractions;
 using StemCode.Application.Backend;
 using StemCode.Application.Models;
+using StemCode.Application.Profiles;
 using StemCode.Domain.Models;
 using StemCode.Infrastructure.Configuration;
 using StemCode.Infrastructure.Telemetry;
@@ -23,21 +24,28 @@ public sealed class StemCodeClientBuilder
     private readonly List<BackendMcpServerConfiguration> _mcpServers = [];
     private readonly List<Action<IServiceCollection>> _serviceConfigurations = [];
     private readonly List<Action<ILoggingBuilder>> _loggingConfigurations = [];
+    private readonly List<IAgentProfile> _customProfiles = [];
+    private readonly List<Func<ConversationProviderRequest, ConversationProviderRequest>> _requestTransforms = [];
+    private readonly List<Action<PreparedRequestMetadata>> _requestDiagnostics = [];
 
     private AgentProviderProfile? _explicitProfile;
     private ProviderKind? _providerKind;
     private string? _baseUrl;
+    private OpenAiTransport _openAiTransport = OpenAiTransport.ChatCompletions;
     private string? _apiKey;
     private string? _model;
     private string? _workspace;
-    private string? _profileName;
+    private string? _profileName = SdkAgentProfiles.CompletionName;
     private string? _thinkingMode;
+    private string? _reasoningEffort;
     private string? _sectionId;
     private ConversationSystemPromptMode? _systemPromptMode;
     private string? _systemPrompt;
     private bool _autoApproveTools;
     private bool _productTelemetryEnabled;
     private bool _openTelemetryTracingEnabled;
+    private bool _useInMemoryStorage;
+    private bool _disableEventLogging;
     private IAgentInteractionHandler? _interactionHandler;
 
     // --- Providers -------------------------------------------------------
@@ -49,9 +57,12 @@ public sealed class StemCodeClientBuilder
     }
 
     /// <summary>Use the official OpenAI API with an API key.</summary>
-    public StemCodeClientBuilder UseOpenAi(string apiKey, string? model = null)
+    public StemCodeClientBuilder UseOpenAi(
+        string apiKey,
+        string? model = null,
+        OpenAiTransport transport = OpenAiTransport.ChatCompletions)
     {
-        return SetProvider(ProviderKind.OpenAi, apiKey, baseUrl: null, model);
+        return SetProvider(ProviderKind.OpenAi, apiKey, baseUrl: null, model, transport);
     }
 
     /// <summary>Use Google AI Studio (Gemini) with an API key.</summary>
@@ -113,6 +124,7 @@ public sealed class StemCodeClientBuilder
         _explicitProfile = profile;
         _providerKind = profile.ProviderKind;
         _baseUrl = profile.BaseUrl;
+        _openAiTransport = profile.OpenAiTransport;
         _apiKey = Normalize(apiKey) ?? _apiKey;
         _model = Normalize(model) ?? _model;
         return this;
@@ -144,6 +156,39 @@ public sealed class StemCodeClientBuilder
         return this;
     }
 
+    /// <summary>Selects a caller-defined profile without requiring a profile file.</summary>
+    public StemCodeClientBuilder UseProfile(AgentProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentException.ThrowIfNullOrWhiteSpace(profile.Name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(profile.Description);
+
+        _customProfiles.RemoveAll(candidate =>
+            string.Equals(candidate.Name, profile.Name, StringComparison.OrdinalIgnoreCase));
+        _customProfiles.Add(profile);
+        _profileName = profile.Name.Trim();
+        if (profile.Persistence == PersistenceMode.MemoryOnly)
+        {
+            _useInMemoryStorage = true;
+            _disableEventLogging = true;
+        }
+
+        return this;
+    }
+
+    /// <summary>Uses the neutral, tool-free SDK completion profile.</summary>
+    public StemCodeClientBuilder WithoutProfile()
+    {
+        _profileName = SdkAgentProfiles.CompletionName;
+        return this;
+    }
+
+    /// <summary>Disables built-in, custom, and MCP tools for this client.</summary>
+    public StemCodeClientBuilder WithoutTools()
+    {
+        return WithoutProfile();
+    }
+
     /// <summary>
     /// Uses StemCode's full build-tool agent preset: repository editing,
     /// filesystem/search, shell execution, browser/web search, planning, memory,
@@ -155,10 +200,41 @@ public sealed class StemCodeClientBuilder
         return this;
     }
 
-    /// <summary>Sets the thinking/reasoning mode (for example "on" or "off").</summary>
+    /// <summary>Enables or disables provider thinking independently of reasoning effort.</summary>
     public StemCodeClientBuilder WithThinkingMode(string thinkingMode)
     {
-        _thinkingMode = ReasoningEffortOptions.NormalizeOrThrow(thinkingMode);
+        _thinkingMode = ThinkingModeOptions.NormalizeOrThrow(thinkingMode);
+        return this;
+    }
+
+    /// <summary>Enables or disables provider thinking independently of reasoning effort.</summary>
+    public StemCodeClientBuilder WithThinkingEnabled(bool enabled)
+    {
+        _thinkingMode = enabled ? ThinkingModeOptions.On : ThinkingModeOptions.Off;
+        return this;
+    }
+
+    /// <summary>Sets provider reasoning effort with compile-time validated values.</summary>
+    public StemCodeClientBuilder WithReasoningEffort(ReasoningEffort reasoningEffort)
+    {
+        _reasoningEffort = reasoningEffort switch
+        {
+            ReasoningEffort.None => ReasoningEffortOptions.None,
+            ReasoningEffort.Minimal => ReasoningEffortOptions.Minimal,
+            ReasoningEffort.Low => ReasoningEffortOptions.Low,
+            ReasoningEffort.Medium => ReasoningEffortOptions.Medium,
+            ReasoningEffort.High => ReasoningEffortOptions.High,
+            ReasoningEffort.XHigh => ReasoningEffortOptions.XHigh,
+            ReasoningEffort.Max => ReasoningEffortOptions.Max,
+            _ => throw new ArgumentOutOfRangeException(nameof(reasoningEffort))
+        };
+        return this;
+    }
+
+    /// <summary>Sets provider reasoning effort.</summary>
+    public StemCodeClientBuilder WithReasoningEffort(string reasoningEffort)
+    {
+        _reasoningEffort = ReasoningEffortOptions.NormalizeOrThrow(reasoningEffort);
         return this;
     }
 
@@ -170,12 +246,24 @@ public sealed class StemCodeClientBuilder
         return this;
     }
 
-    /// <summary>Uses a custom base system prompt for this SDK client.</summary>
+    /// <summary>
+    /// Sends the supplied system prompt without StemCode identity, profile,
+    /// workspace, planning, memory, or state additions.
+    /// </summary>
     public StemCodeClientBuilder WithSystemPrompt(string systemPrompt)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(systemPrompt);
-        _systemPromptMode = ConversationSystemPromptMode.Custom;
+        _systemPromptMode = ConversationSystemPromptMode.Exact;
         _systemPrompt = systemPrompt.Trim();
+        return this;
+    }
+
+    /// <summary>Sends the supplied system prompt exactly as written.</summary>
+    public StemCodeClientBuilder WithExactSystemPrompt(string systemPrompt)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(systemPrompt);
+        _systemPromptMode = ConversationSystemPromptMode.Exact;
+        _systemPrompt = systemPrompt;
         return this;
     }
 
@@ -205,7 +293,46 @@ public sealed class StemCodeClientBuilder
         return this;
     }
 
+    /// <summary>Keeps conversation/session state in this client process and performs no disk event logging.</summary>
+    public StemCodeClientBuilder UseInMemoryStorage()
+    {
+        _useInMemoryStorage = true;
+        _disableEventLogging = true;
+        return this;
+    }
+
+    /// <summary>Prevents conversation and session state from being written to disk.</summary>
+    public StemCodeClientBuilder DisableConversationPersistence()
+    {
+        _useInMemoryStorage = true;
+        return this;
+    }
+
+    /// <summary>Disables trajectory/event and tool-audit logging.</summary>
+    public StemCodeClientBuilder DisableEventLogging()
+    {
+        _disableEventLogging = true;
+        return this;
+    }
+
     // --- Extensibility ---------------------------------------------------
+
+    /// <summary>Transforms the final provider request immediately before it is sent.</summary>
+    public StemCodeClientBuilder ConfigureRequest(
+        Func<ConversationProviderRequest, ConversationProviderRequest> transform)
+    {
+        ArgumentNullException.ThrowIfNull(transform);
+        _requestTransforms.Add(transform);
+        return this;
+    }
+
+    /// <summary>Observes prompt-free metadata for the final transformed provider request.</summary>
+    public StemCodeClientBuilder OnRequestPrepared(Action<PreparedRequestMetadata> callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        _requestDiagnostics.Add(callback);
+        return this;
+    }
 
     /// <summary>Registers a custom tool instance the agent can call.</summary>
     public StemCodeClientBuilder AddTool(ITool tool)
@@ -306,14 +433,14 @@ public sealed class StemCodeClientBuilder
         }
 
         AgentProviderProfile profile = _explicitProfile
-            ?? new AgentProviderProfile(_providerKind!.Value, _baseUrl);
+            ?? new AgentProviderProfile(_providerKind!.Value, _baseUrl, _openAiTransport);
         string providerName = profile.ProviderKind.ToDisplayName();
         string apiKey = ResolveApiKey(profile.ProviderKind, providerName);
 
         AgentConfiguration configuration = new(
             profile,
             PreferredModelId: _model,
-            ReasoningEffort: _thinkingMode,
+            ReasoningEffort: _reasoningEffort,
             ActiveProviderName: providerName);
 
         Action<IServiceCollection> configureServices = services =>
@@ -355,6 +482,32 @@ public sealed class StemCodeClientBuilder
                 services.AddSingleton<IWorkspaceRootProvider>(new FixedWorkspaceRootProvider(_workspace));
             }
 
+            IAgentProfile[] sdkProfiles = [SdkAgentProfiles.Completion, .. _customProfiles];
+            services.AddSingleton<IAgentProfileResolver>(serviceProvider =>
+                new SdkAgentProfileResolver(
+                    serviceProvider.GetService<IWorkspaceRootProvider>() is { } workspaceRootProvider
+                        ? new BuiltInAgentProfileResolver(workspaceRootProvider)
+                        : new BuiltInAgentProfileResolver(),
+                    sdkProfiles));
+
+            if (_useInMemoryStorage)
+            {
+                services.AddSingleton<IConversationSectionStore, InMemoryConversationSectionStore>();
+                services.AddSingleton<ISessionStore, InMemorySessionStore>();
+            }
+
+            if (_disableEventLogging)
+            {
+                services.AddSingleton<ISessionEventLogService, NoOpSessionEventLogService>();
+                services.AddSingleton<IToolAuditLogService, NoOpToolAuditLogService>();
+            }
+
+            if (_requestTransforms.Count > 0 || _requestDiagnostics.Count > 0)
+            {
+                services.AddSingleton<IConversationRequestTransformer>(
+                    new SdkConversationRequestTransformer(_requestTransforms, _requestDiagnostics));
+            }
+
             foreach (ITool tool in _toolInstances)
             {
                 services.AddSingleton(tool);
@@ -391,12 +544,14 @@ public sealed class StemCodeClientBuilder
         ProviderKind providerKind,
         string? apiKey,
         string? baseUrl,
-        string? model)
+        string? model,
+        OpenAiTransport transport = OpenAiTransport.ChatCompletions)
     {
         _explicitProfile = null;
         _providerKind = providerKind;
         _apiKey = Normalize(apiKey);
         _baseUrl = Normalize(baseUrl);
+        _openAiTransport = transport;
         if (Normalize(model) is { } normalizedModel)
         {
             _model = normalizedModel;
