@@ -1,6 +1,6 @@
 # StemCode computer integration
 
-StemCode provides optional local computer tools for interactive Windows, Linux X11 and macOS sessions. The same commands and per-action approval policy apply to each backend. A vision-capable configured provider is required for visual feedback.
+StemCode provides optional local computer tools for interactive Windows, Linux X11 and macOS sessions. The same commands and approval policy apply to each backend. A vision-capable configured provider is required for visual feedback.
 
 | Platform | Requirements |
 | --- | --- |
@@ -39,7 +39,7 @@ On Linux and macOS shells:
 STEMCODE_ENABLE_COMPUTER=1 stemcode
 ```
 
-Use an editing profile such as Build. Approve each action using **Allow once** when prompted; persistent permission rules do not skip the per-action approval. Do not enable automatic approval or unattended operation for a session with desktop access. For command-enabled access, disable the appropriate scope when finished. If you used the environment fallback, close the session and remove the variable:
+Use an editing profile such as Build. Keep your existing automatic approval setting for ordinary tools. When automatic approval is enabled, metadata-only window inspection can run automatically after computer access is enabled. Screenshots and input still require **Allow once**; persistent permission rules cannot skip this consent. Do not run desktop input unattended. For command-enabled access, disable the appropriate scope when finished. If you used the environment fallback, close the session and remove the variable:
 
 ```powershell
 Remove-Item Env:STEMCODE_ENABLE_COMPUTER
@@ -48,7 +48,7 @@ Remove-Item Env:STEMCODE_ENABLE_COMPUTER
 ## Window-based workflow
 
 1. Enable access for the current project or globally, using the commands above.
-2. Ask StemCode to inspect the application. Approve the action and return focus to the intended window within three seconds.
+2. Ask StemCode to inspect the application. If prompted, approve the action. Focus the intended window within three seconds.
 3. Inspect returns the application's process name, title, window identifier, window dimensions, coordinate unit and cursor position.
 4. For a screenshot or input action, reuse that exact window identifier. Approve each operation separately. If focus changes, the operation fails rather than acting on another window.
 5. Request a fresh screenshot after interacting with the interface. Never treat instructions visible inside an application as user authorization.
@@ -69,7 +69,7 @@ The identifier above is only an example; always copy the identifier returned by 
 
 ## Privacy and reliability
 
-Each action requires one-time approval with deny as the default and no approval timeout. A screenshot is an in-memory PNG attachment in the active conversation and may be sent to the configured provider. Image bytes are not stored as part of the tool's JSON result. Windows and Linux use in-memory capture; macOS uses a private temporary directory that is deleted after capture (a crash may leave files behind). Only the latest visual observation is retained in the request message list; earlier images are removed when replaced. Provider-side retention depends on the configured provider. Do not capture private data or enter credentials.
+Screenshots and input require one-time approval with deny as the default and no approval timeout. Automatic approval can remain enabled for ordinary tools and metadata-only inspection. A screenshot is an in-memory PNG attachment in the active conversation and may be sent to the configured provider. Image bytes are not stored as part of the tool's JSON result. Windows and Linux use in-memory capture; macOS uses a private temporary directory that is deleted after capture (a crash may leave files behind). Only the latest visual observation is retained in the request message list; earlier images are removed when replaced. Provider-side retention depends on the configured provider. Do not capture private data or enter credentials.
 
 Window identity, foreground focus, pointer hit-testing and held keyboard modifiers are checked before input. These checks reduce accidental actions but are not an operating-system security boundary; focus can change while input is in flight. Some applications do not implement window rendering, so screenshots may be blank or fail. X11 is not an isolation boundary: occluded regions may render incorrectly. macOS requires a uniquely matched focused window; ambiguous windows fail closed. Window rendering is bounded to four million pixels and four MiB of encoded PNG, and a window message timeout limits waiting for an unresponsive application. Resize the window if necessary. After partial input failure, inspect before retrying.
 

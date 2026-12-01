@@ -1176,6 +1176,37 @@ public sealed class ToolPermissionEvaluatorTests : IDisposable
         result.IsAllowed.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("computer_screen", """{"action":"inspect"}""", true, true, PermissionEvaluationDecision.Allowed)]
+    [InlineData("computer_screen", """{"action":"inspect"}""", false, true, PermissionEvaluationDecision.RequiresApproval)]
+    [InlineData("computer_screen", """{"action":"screenshot","window_id":"123:456"}""", true, true, PermissionEvaluationDecision.RequiresApproval)]
+    [InlineData("computer_input", """{"action":"click","window_id":"123:456","x":1,"y":1}""", true, true, PermissionEvaluationDecision.RequiresApproval)]
+    [InlineData("computer_screen", """{"action":"inspect"}""", true, false, PermissionEvaluationDecision.Denied)]
+    public void Evaluate_ComputerToolsRespectAutomaticApprovalAndConsent(
+        string name, string json, bool automatic, bool enabled, PermissionEvaluationDecision expected)
+    {
+        ToolPermissionEvaluator sut = new(
+            new StubWorkspaceRootProvider(_workspaceRoot),
+            ApplicationSettingsFactory.CreatePermissionSettings(new ApplicationOptions
+            {
+                Permissions = new PermissionSettings { AutoApproveAllTools = automatic }
+            }),
+            computerAccessSettings: new FixedComputerAccessSettings(enabled));
+
+        PermissionEvaluationResult result = sut.Evaluate(
+            new ToolPermissionPolicy { ApprovalMode = ToolApprovalMode.RequireApproval, ToolTags = ["computer", "edit"] },
+            new PermissionEvaluationContext(CreateContext(json, toolName: name)));
+
+        result.Decision.Should().Be(expected);
+    }
+
+    private sealed class FixedComputerAccessSettings(bool enabled) : IComputerAccessSettings
+    {
+        public ComputerAccessStatus GetStatus(string workspacePath) => new(enabled, null, false);
+        public void SetGlobal(bool? value) => throw new NotSupportedException();
+        public void SetProject(string workspacePath, bool? value) => throw new NotSupportedException();
+    }
+
     [Fact]
     public void Evaluate_Should_AllowPromptedTools_When_AutoApproveAllToolsIsEnabled()
     {

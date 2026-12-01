@@ -73,8 +73,6 @@ internal sealed class ToolPermissionEvaluator
         bool isComputerTool = context.ToolExecutionContext.ToolName is AgentToolNames.ComputerScreen or AgentToolNames.ComputerInput;
         if (isComputerTool)
         {
-            if (_settings.AutoApproveAllTools)
-                return PermissionEvaluationResult.Denied("computer_automatic_approval_blocked", "Desktop tools require interactive approval; automatic tool approval must be disabled.");
             if (!ComputerDesktopToolSupport.IsEnabled(_computerAccessSettings, context.ToolExecutionContext.Session.WorkspacePath))
                 return PermissionEvaluationResult.Denied("computer_disabled", "Desktop access is disabled. Use /computer enable project or /computer enable global.");
             AddSubject(subjects, context.ToolExecutionContext.Arguments.GetRawText());
@@ -175,8 +173,15 @@ internal sealed class ToolPermissionEvaluator
             context.ToolExecutionContext.Session.PermissionOverrides,
             GetFallbackMode(permissionPolicy.ApprovalMode, sandboxEscalationRequested));
 
-        // A persistent allow rule must not silently authorize a live desktop action.
-        if (isComputerTool && effectiveMode != PermissionMode.Deny)
+        // Keep ordinary automatic approval enabled. Desktop inspection may use it, but
+        // screenshots and live input retain their individual consent boundary.
+        bool automaticInspection = isComputerTool && _settings.AutoApproveAllTools &&
+            context.ToolExecutionContext.ToolName == AgentToolNames.ComputerScreen &&
+            context.ToolExecutionContext.Arguments.ValueKind == JsonValueKind.Object &&
+            context.ToolExecutionContext.Arguments.EnumerateObject().Count() == 1 &&
+            context.ToolExecutionContext.Arguments.TryGetProperty("action", out JsonElement action) &&
+            action.ValueKind == JsonValueKind.String && action.GetString() == "inspect";
+        if (isComputerTool && effectiveMode != PermissionMode.Deny && !automaticInspection)
             effectiveMode = PermissionMode.Ask;
 
         return effectiveMode switch
