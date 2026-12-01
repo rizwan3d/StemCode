@@ -1,0 +1,135 @@
+{
+  "CustomTools": {
+    "browser_interaction": {
+      "Enabled": true,
+      "ApprovalMode": "RequireApproval",
+      "Command": "python",
+      "Args": [
+        "scripts/automation/interaction.py",
+        "browser"
+      ],
+      "Cwd": ".",
+      "TimeoutSeconds": 60,
+      "Description": "Open an isolated browser, perform up to six approved selector actions, read page text, and optionally save a screenshot. Each call starts a new browser context.",
+      "Schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Absolute HTTP(S) starting URL"
+          },
+          "actions": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "click",
+                    "fill",
+                    "press"
+                  ]
+                },
+                "selector": {
+                  "type": "string",
+                  "description": "Unique Playwright locator"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "Non-sensitive text for fill"
+                },
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "Enter",
+                    "Tab",
+                    "Escape",
+                    "ArrowDown",
+                    "ArrowUp"
+                  ]
+                }
+              },
+              "required": [
+                "action",
+                "selector"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "screenshot": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "computer_interaction": {
+      "Enabled": true,
+      "ApprovalMode": "RequireApproval",
+      "Command": "python",
+      "Args": [
+        "scripts/automation/interaction.py",
+        "desktop"
+      ],
+      "Cwd": ".",
+      "TimeoutSeconds": 60,
+      "Description": "Request one locally confirmed desktop action: screenshot, click, type printable ASCII, scroll, or press a supported key. Never type secrets or operate outside the user's intended task.",
+      "Schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "screenshot",
+              "click",
+              "type",
+              "scroll",
+              "press"
+            ]
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32767
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32767
+          },
+          "text": {
+            "type": "string",
+            "description": "Printable ASCII; no secrets"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": -10,
+            "maximum": 10
+          },
+          "key": {
+            "type": "string",
+            "enum": [
+              "enter",
+              "tab",
+              "esc",
+              "up",
+              "down",
+              "left",
+              "right",
+              "backspace"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
