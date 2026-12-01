@@ -31,7 +31,7 @@ Example arguments for the browser interaction tool:
 
 For interactive workflows, provide up to six actions such as `{"action":"click","selector":"button#next"}` or `{"action":"fill","selector":"#search","text":"documentation"}`. The target must match one element. A limited set of keys is also supported through the press action.
 
-Every call launches a fresh headless Chromium context, returns bounded rendered text and title, and closes the context. Top-level and frame navigations are restricted to the starting origin by the request handler; third-party subresources may still load. Do not submit passwords, payment details or other secrets. This is a local automation adapter, not a network isolation boundary. It does not attach to your personal browser, reuse login sessions, execute arbitrary supplied scripts, or preserve browser state across calls.
+Every call launches a fresh headless Chromium context, returns bounded rendered text and title, and closes the context. The request handler blocks observed cross-origin navigation requests and checks the final page origin after loading and each action. Browser redirects and third-party subresources can still make network requests; this is not an origin-isolation or network-security guarantee. Do not submit passwords, payment details or other secrets. This is a local automation adapter. It does not attach to your personal browser, reuse login sessions, execute arbitrary supplied scripts, or preserve browser state across calls.
 
 ## Computer interaction
 

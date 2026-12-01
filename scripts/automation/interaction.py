@@ -111,6 +111,8 @@ def browser(args):
                 page = context.new_page()
                 page.set_default_timeout(4000)
                 page.goto(url, wait_until="domcontentloaded", timeout=15000)
+                if origin(page.url) != origin(url):
+                    raise RuntimeError("Navigation left the requested origin")
                 for step in actions:
                     target = page.locator(step["selector"])
                     if step["action"] == "click":
@@ -121,6 +123,8 @@ def browser(args):
                         target.press(step["key"])
                     if origin(page.url) != origin(url):
                         raise RuntimeError("Navigation left the requested origin")
+                if origin(page.url) != origin(url):
+                    raise RuntimeError("Navigation left the requested origin")
                 result = {"url": page.url, "title": page.title(),
                           "text": page.locator("body").inner_text()[:6000],
                           "actions_completed": len(actions)}
