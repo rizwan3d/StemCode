@@ -45,18 +45,48 @@ internal sealed class MacComputerDesktopService : IComputerDesktopService
         }
         else if (request.Action != "inspect")
         {
-            if ((CGEventSourceFlagsState(0) & 0x001e0000ul) != 0)
-                throw new InvalidOperationException("Release keyboard modifiers before input.");
+            if ((CGEventSourceFlagsState(0) & 0x001e0000ul) != 0 ||
+                CGEventSourceButtonState(0, 0) != 0 || CGEventSourceButtonState(0, 1) != 0 ||
+                CGEventSourceButtonState(0, 2) != 0)
+                throw new InvalidOperationException("Release mouse buttons and keyboard modifiers before input.");
             if (CGPreflightPostEventAccess() == 0)
                 throw new InvalidOperationException("macOS has not granted permission to post input events.");
             Verify(window);
             token.ThrowIfCancellationRequested();
             switch (request.Action)
             {
+                case "drag":
+                    ComputerDrag.Validate(request, (int)window.Bounds.Width, (int)window.Bounds.Height);
+                    Point start = new(window.Bounds.X + request.StartX, window.Bounds.Y + request.StartY);
+                    Point finish = new(window.Bounds.X + request.X, window.Bounds.Y + request.Y);
+                    VerifyPoint(window, start);
+                    VerifyPoint(window, finish);
+                    token.ThrowIfCancellationRequested();
+                    PostMouse(5, start, 0, 0);
+                    VerifyPoint(window, start);
+                    Point last = start;
+                    try
+                    {
+                        PostMouse(1, start, 0, 1);
+                        foreach ((int x, int y) in ComputerDrag.Steps(request))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            Point next = new(window.Bounds.X + x, window.Bounds.Y + y);
+                            VerifyPoint(window, next);
+                            PostMouse(6, next, 0, 1);
+                            last = next;
+                            await Task.Delay(25, token);
+                        }
+                        VerifyPoint(window, finish);
+                    }
+                    finally { PostMouse(2, last, 0, 1); }
+                    break;
                 case "move":
                 case "click":
                 case "right_click":
+                case "middle_click":
                 case "double_click":
+                case "triple_click":
                 case "scroll":
                     if (request.X < 0 || request.Y < 0 || request.X >= window.Bounds.Width || request.Y >= window.Bounds.Height)
                         throw new ArgumentException("Pointer coordinates must be inside the approved window.");
@@ -78,13 +108,17 @@ internal sealed class MacComputerDesktopService : IComputerDesktopService
                         else
                         {
                             bool right = request.Action == "right_click";
-                            PostMouse(right ? 3u : 1u, point, right ? 1u : 0u, 1);
-                            PostMouse(right ? 4u : 2u, point, right ? 1u : 0u, 1);
-                            if (request.Action == "double_click")
+                            bool middle = request.Action == "middle_click";
+                            uint button = right ? 1u : middle ? 2u : 0u;
+                            uint down = right ? 3u : middle ? 25u : 1u;
+                            uint up = right ? 4u : middle ? 26u : 2u;
+                            int count = request.Action switch { "double_click" => 2, "triple_click" => 3, _ => 1 };
+                            for (int i = 1; i <= count; i++)
                             {
+                                token.ThrowIfCancellationRequested();
                                 VerifyPoint(window, point);
-                                PostMouse(1, point, 0, 2);
-                                PostMouse(2, point, 0, 2);
+                                PostMouse(down, point, button, i);
+                                PostMouse(up, point, button, i);
                             }
                         }
                     }
@@ -286,6 +320,7 @@ internal sealed class MacComputerDesktopService : IComputerDesktopService
     [DllImport(CG)] private static extern nint CGEventCreate(nint source);
     [DllImport(CG)] private static extern Point CGEventGetLocation(nint ev);
     [DllImport(CG)] private static extern ulong CGEventSourceFlagsState(int source);
+    [DllImport(CG)] private static extern byte CGEventSourceButtonState(int source, uint button);
     [DllImport(CG)] private static extern nint CGEventCreateMouseEvent(nint source, uint type, Point point, uint button);
     [DllImport(CG)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, byte down);
     [DllImport(CG)] private static extern nint CGEventCreateScrollWheelEvent2(nint source, uint units, uint count, int wheel1, int wheel2, int wheel3);

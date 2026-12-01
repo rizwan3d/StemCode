@@ -17,6 +17,10 @@ public sealed class ComputerDesktopToolsTests
     [InlineData("""{"action":"scroll","window_id":"123:456","x":10,"y":20,"direction":"down","amount":2}""", "scroll")]
     [InlineData("""{"action":"right_click","window_id":"123:456","x":10,"y":20}""", "right_click")]
     [InlineData("""{"action":"double_click","window_id":"123:456","x":10,"y":20}""", "double_click")]
+    [InlineData("""{"action":"middle_click","window_id":"123:456","x":1,"y":2}""", "middle_click")]
+    [InlineData("""{"action":"triple_click","window_id":"123:456","x":1,"y":2}""", "triple_click")]
+    [InlineData("""{"action":"wait","window_id":"123:456","duration_ms":500}""", "wait")]
+    [InlineData("""{"action":"drag","window_id":"123:456","start_x":10,"start_y":20,"x":30,"y":40}""", "drag")]
     public void AcceptsSupportedInput(string json, string action)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
@@ -31,6 +35,10 @@ public sealed class ComputerDesktopToolsTests
     [InlineData("""{"action":"move","window_id":"123:456","x":2,"y":3,"extra":true}""")]
     [InlineData("""{"action":"key","window_id":"bad","key":"enter"}""")]
     [InlineData("""{"action":"scroll","window_id":"123:456","x":10,"y":20,"direction":"down","amount":11}""")]
+    [InlineData("""{"action":"wait","window_id":"123:456","duration_ms":5001}""")]
+    [InlineData("""{"action":"wait","window_id":"123:456","duration_ms":0}""")]
+    [InlineData("""{"action":"drag","window_id":"123:456","start_x":-1,"start_y":20,"x":30,"y":40}""")]
+    [InlineData("""{"action":"drag","window_id":"123:456","x":30,"y":40}""")]
     public void RejectsInvalidInput(string json)
     {
         using JsonDocument doc = JsonDocument.Parse(json);

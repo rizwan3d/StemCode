@@ -40,10 +40,42 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
                     throw new InvalidOperationException("The screenshot geometry does not match the approved window.");
                 await VerifyAsync(window, token);
                 break;
+            case "drag":
+                ComputerDrag.Validate(request, window.Width, window.Height);
+                await VerifyAsync(window, token);
+                WithPointer(window, request.X, request.Y, move: false, checkLocation: false);
+                WithPointer(window, request.StartX, request.StartY, move: true);
+                await VerifyAsync(window, token);
+                WithPointer(window, request.StartX, request.StartY, move: false);
+                nint display = Open();
+                try
+                {
+                    // Use the XTest extension for a paired press and release on the same connection.
+                    if (XTestFakeButtonEvent(display, 1, 1, 0) == 0)
+                        throw new InvalidOperationException("X11 did not accept the drag start.");
+                    XSync(display, 0);
+                    foreach ((int stepX, int stepY) in ComputerDrag.Steps(request))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        await VerifyAsync(window, token);
+                        WithPointer(window, stepX, stepY, move: true, dragging: true);
+                        await Task.Delay(25, token);
+                    }
+                    await VerifyAsync(window, token);
+                    WithPointer(window, request.X, request.Y, move: false, dragging: true);
+                }
+                finally
+                {
+                    try { XTestFakeButtonEvent(display, 1, 0, 0); XSync(display, 0); }
+                    finally { XCloseDisplay(display); }
+                }
+                break;
             case "move":
             case "click":
             case "right_click":
+            case "middle_click":
             case "double_click":
+            case "triple_click":
             case "scroll":
                 if (request.X < 0 || request.Y < 0 || request.X >= window.Width || request.Y >= window.Height)
                     throw new ArgumentException("Pointer coordinates must lie inside the approved window.");
@@ -53,17 +85,24 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
                 await VerifyAsync(window, token);
                 WithPointer(window, request.X, request.Y, move: false);
                 token.ThrowIfCancellationRequested();
-                if (request.Action is "click" or "right_click" or "double_click" or "scroll")
+                if (request.Action is "click" or "right_click" or "middle_click" or "double_click" or "triple_click" or "scroll")
                 {
                     string button = request.Action switch
                     {
                         "right_click" => "3",
+                        "middle_click" => "2",
                         "scroll" => request.Direction switch { "up" => "4", "down" => "5", "left" => "6", "right" => "7", _ => throw new ArgumentException("Invalid scroll direction.") },
                         _ => "1"
                     };
-                    int repeat = request.Action == "double_click" ? 2 : request.Action == "scroll" ? request.Amount : 1;
+                    int repeat = request.Action switch { "double_click" => 2, "triple_click" => 3, "scroll" => request.Amount, _ => 1 };
                     if (repeat is < 1 or > 10) throw new ArgumentException("Invalid repeat count.");
-                    await ComputerProcess.TextAsync(Xdotool, ["click", "--repeat", repeat.ToString(CultureInfo.InvariantCulture), "--delay", "70", button], token);
+                    for (int i = 0; i < repeat; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        await VerifyAsync(window, token);
+                        WithPointer(window, request.X, request.Y, move: false);
+                        await ComputerProcess.TextAsync(Xdotool, ["click", button], token);
+                    }
                 }
                 break;
             case "key":
@@ -163,14 +202,14 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
         finally { XCloseDisplay(display); }
     }
 
-    private static void WithPointer(Window window, int? x, int? y, bool move)
+    private static void WithPointer(Window window, int? x, int? y, bool move, bool dragging = false, bool checkLocation = true)
     {
         nint display = Open();
         try
         {
             nuint target = uint.Parse(window.Handle, CultureInfo.InvariantCulture);
             if (XQueryPointer(display, target, out nuint root, out _, out _, out _, out _, out _, out uint mask) == 0 ||
-                (mask & (1u | 4u | 8u | 32u | 64u | 128u | 0x1f00u)) != 0)
+                (mask & (1u | 4u | 8u | 32u | 64u | 128u | 0x1f00u)) != (dragging ? 0x100u : 0u))
                 throw new InvalidOperationException("Release held mouse buttons and keyboard modifiers before input.");
             if (x is null || y is null) return;
             if (XTranslateCoordinates(display, target, root, x.Value, y.Value, out int rx, out int ry, out nuint child) == 0)
@@ -191,8 +230,8 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
                 XWarpPointer(display, 0, root, 0, 0, 0, 0, rx, ry);
                 XSync(display, 0);
             }
-            else if (XQueryPointer(display, target, out _, out _, out _, out _, out int actualX, out int actualY, out _) == 0 ||
-                     actualX != x || actualY != y)
+            else if (checkLocation && (XQueryPointer(display, target, out _, out _, out _, out _, out int actualX, out int actualY, out _) == 0 ||
+                     actualX != x || actualY != y))
                 throw new InvalidOperationException("Pointer moved away from the approved target.");
         }
         finally { XCloseDisplay(display); }
@@ -204,6 +243,7 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
         return display != 0 ? display : throw new InvalidOperationException("Unable to connect to the local X11 display.");
     }
 
+    [DllImport("libXtst.so.6")] private static extern int XTestFakeButtonEvent(nint display, uint button, int press, nuint delay);
     private const string X11 = "libX11.so.6";
     [DllImport(X11)] private static extern nint XOpenDisplay(nint name);
     [DllImport(X11)] private static extern int XCloseDisplay(nint display);

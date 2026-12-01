@@ -73,6 +73,27 @@ public sealed class ToolExecutionPipelineTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_StopsRemainingComputerActionsAfterDenial()
+    {
+        IReadOnlySet<string> allowed = new HashSet<string>(["computer_input", "computer_screen"]);
+        Mock<IToolInvoker> invoker = new(MockBehavior.Strict);
+        invoker.Setup(x => x.InvokeAsync(It.IsAny<ConversationToolCall>(), Session,
+                ConversationExecutionPhase.Execution, allowed, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ToolInvocationResult("first", "computer_input",
+                ToolResult.PermissionDenied("Denied by user.", "{}")));
+        ToolExecutionPipeline pipeline = new(CreateWorkspaceFileServiceMock().Object, invoker.Object);
+        ToolExecutionBatchResult result = await pipeline.ExecuteAsync(
+            [new ConversationToolCall("first", "computer_input", "{}"),
+             new ConversationToolCall("second", "computer_screen", "{}")],
+            Session, ConversationExecutionPhase.Execution, allowed, CancellationToken.None);
+
+        result.Results.Select(x => x.ToolCallId).Should().Equal("first", "second");
+        result.Results[1].Result.Message.Should().Contain("Not executed");
+        invoker.Verify(x => x.InvokeAsync(It.IsAny<ConversationToolCall>(), Session,
+            ConversationExecutionPhase.Execution, allowed, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_Should_ReportUnknownTelemetryName_When_ToolNameIsNotRegistered()
     {
         IReadOnlySet<string> allowedToolNames = new HashSet<string>(

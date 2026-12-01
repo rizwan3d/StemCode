@@ -5,7 +5,7 @@ StemCode provides optional local computer tools for interactive Windows, Linux X
 | Platform | Requirements |
 | --- | --- |
 | Windows | Interactive desktop session; native window and input APIs. |
-| Linux | Local X11: libX11, xdotool and ImageMagick import or magick. Local Wayland: Python 3 with PyGObject, XDG Desktop Portal and a compositor-specific interactive Screenshot backend. Wayland supports visual observation, not automated input. Remote sessions are unsupported. |
+| Linux | Local X11: libX11, libXtst (for dragging), xdotool and ImageMagick import or magick. Local Wayland: Python 3 with PyGObject, XDG Desktop Portal and a compositor-specific interactive Screenshot backend. Wayland supports visual observation, not automated input. Remote sessions are unsupported. |
 | macOS | Accessibility and Screen Recording permissions for StemCode or its host; system window/input APIs and screencapture. |
 
 No extra managed packages or remote control service are required. Headless sessions and secure desktops are unsupported. Linux packages must be installed by the user through their distribution's normal package manager. On macOS grant permissions in System Settings > Privacy & Security; restart the host if required.
@@ -94,7 +94,11 @@ Remove-Item Env:STEMCODE_ENABLE_COMPUTER
 | `computer_input` | `{"action":"move","window_id":"123:456","x":100,"y":200}` | Move the pointer. |
 | `computer_input` | `{"action":"click","window_id":"123:456","x":100,"y":200}` | Left-click once. |
 | `computer_input` | `{"action":"right_click","window_id":"123:456","x":100,"y":200}` | Right-click once. |
+| `computer_input` | `{"action":"middle_click","window_id":"123:456","x":100,"y":200}` | Middle-click once. |
 | `computer_input` | `{"action":"double_click","window_id":"123:456","x":100,"y":200}` | Double-click. |
+| `computer_input` | `{"action":"triple_click","window_id":"123:456","x":100,"y":200}` | Triple-click. |
+| `computer_input` | `{"action":"drag","window_id":"123:456","start_x":10,"start_y":20,"x":100,"y":200}` | Drag inside the same verified window. |
+| `computer_input` | `{"action":"wait","window_id":"123:456","duration_ms":500}` | Wait 100–5000 milliseconds and recheck the window. |
 | `computer_input` | `{"action":"scroll","window_id":"123:456","x":100,"y":200,"direction":"down","amount":3}` | Scroll vertically or horizontally, one to ten wheel steps. |
 | `computer_input` | `{"action":"key","window_id":"123:456","key":"tab"}` | Press a supported navigation key. |
 | `computer_input` | `{"action":"type","window_id":"123:456","text":"Hello"}` | Type up to 256 characters of plain text. |
@@ -107,6 +111,29 @@ Screenshots and input require one-time approval with deny as the default and no 
 
 Window identity, foreground focus, pointer hit-testing and held keyboard modifiers are checked before input. These checks reduce accidental actions but are not an operating-system security boundary; focus can change while input is in flight. Some applications do not implement window rendering, so screenshots may be blank or fail. X11 is not an isolation boundary: occluded regions may render incorrectly. macOS requires a uniquely matched focused window; ambiguous windows fail closed. Window rendering is bounded to four million pixels and four MiB of encoded PNG, and a window message timeout limits waiting for an unresponsive application. Resize the window if necessary. After partial input failure, inspect before retrying.
 
+### Action sequencing and concurrency
+
+Computer actions run sequentially. If an action fails or is denied, later computer calls in the same batch are marked not executed. Independent non-computer tools retain their normal execution policy. Each desktop action holds a per-user local file lease to prevent simultaneous calls by separate StemCode processes. This is an action-level lock, not a session reservation. Dragging is restricted to a single verified window; intermediate points are checked and a button release is attempted in a finally block, even after cancellation. On X11, dragging requires libXtst.so.6 and the XTest extension. A failed drag may have partially changed the application; do not retry without observing it.
+
+## Competitive capability review
+
+The implementation was compared against the public [Claude computer-use tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool), [Claude Code desktop integration](https://code.claude.com/docs/en/computer-use), and [Gemini computer-use documentation](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/computer-use).
+
+| Capability | StemCode status |
+| --- | --- |
+| Screenshot feedback, pointer, scrolling, typing | Implemented on Windows, X11 and macOS |
+| Middle and triple click, bounded waits, same-window drag | Implemented; interactive validation pending |
+| Sequential computer calls and stopping after failure | Implemented |
+| Cross-process exclusion | Action-level per-user lock |
+| Project and global consent | Implemented |
+| Application-specific persistent consent | Not implemented |
+| Screenshot resizing and region zoom | Not implemented |
+| Accessibility-tree element targeting | Not implemented |
+| Native Wayland pointer and keyboard control | Not implemented; interactive portal observation only |
+| Arbitrary held keys and modifier combinations | Deliberately excluded from this window-scoped input model |
+
+These are implementation statuses, not claims of equivalent native reliability or complete feature parity.
+
 ## Validation
 
-Run the existing test suite, including ComputerDesktopToolsTests, ComputerAccessSettingsTests and ComputerPngEncoderTests. For a manual smoke test on each supported platform, open a blank text editor, inspect it, capture it and verify the image is visible to a vision-capable provider. Test scrolling and clicking in a harmless local sample application. Switch focus to a different window during the three-second approval delay and confirm that the action fails. Repeat at different display scaling settings and with a window on another monitor. Verify project/global precedence, cancellation, denial and disabled access. Native rendering and input require real interactive desktop sessions on all three platforms. Unit tests do not verify native input delivery, permissions or rendering.
+Run the existing test suite, including ComputerDesktopToolsTests, ComputerAccessSettingsTests and ComputerPngEncoderTests. For a manual smoke test on each supported platform, open a blank text editor, inspect it, capture it and verify the image is visible to a vision-capable provider. Test scrolling, clicking, dragging and waiting in a harmless local sample application. Check failure-stop behavior and concurrent process exclusion. Switch focus to a different window during the three-second approval delay and confirm that the action fails. Repeat at different display scaling settings and with a window on another monitor. Verify project/global precedence, cancellation, denial and disabled access. Native rendering and input require real interactive desktop sessions on all three platforms. Unit tests do not verify native input delivery, permissions or rendering.

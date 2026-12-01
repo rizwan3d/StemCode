@@ -69,9 +69,9 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
             {
                 VerifyForeground(window);
                 // Prevent a held modifier from turning plain input into an unintended shortcut.
-                foreach (int modifier in new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C })
+                foreach (int modifier in new[] { 0x01, 0x02, 0x04, 0x10, 0x11, 0x12, 0x5B, 0x5C })
                     if ((GetAsyncKeyState(modifier) & 0x8000) != 0)
-                        throw new InvalidOperationException("Release keyboard modifiers before approving input.");
+                        throw new InvalidOperationException("Release mouse buttons and keyboard modifiers before approving input.");
             }
 
             switch (request.Action)
@@ -82,10 +82,47 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
                     screenshot = Capture(window, width, height, cancellationToken);
                     VerifyForeground(window);
                     break;
+                case "drag":
+                    ComputerDrag.Validate(request, width, height);
+                    Point start = new() { X = bounds.Left + request.StartX, Y = bounds.Top + request.StartY };
+                    Point finish = new() { X = bounds.Left + request.X, Y = bounds.Top + request.Y };
+                    VerifyPoint(window, start);
+                    VerifyPoint(window, finish);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!SetCursorPos(start.X, start.Y))
+                        throw new Win32Exception(Marshal.GetLastWin32Error());
+                    VerifyPoint(window, start);
+                    try
+                    {
+                        Send([Mouse(0x0002)]);
+                        foreach ((int x, int y) in ComputerDrag.Steps(request))
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (!GetWindowRect(window, out Rect currentBounds) ||
+                                currentBounds.Left != bounds.Left || currentBounds.Top != bounds.Top ||
+                                currentBounds.Right != bounds.Right || currentBounds.Bottom != bounds.Bottom)
+                                throw new InvalidOperationException("Window geometry changed during drag.");
+                            Point next = new() { X = bounds.Left + x, Y = bounds.Top + y };
+                            VerifyPoint(window, next);
+                            if (!SetCursorPos(next.X, next.Y))
+                                throw new Win32Exception(Marshal.GetLastWin32Error());
+                            Thread.Sleep(25);
+                        }
+                        VerifyPoint(window, finish);
+                    }
+                    finally
+                    {
+                        // Release our button even if cancellation or a focus change interrupts the drag.
+                        Send([Mouse(0x0004)]);
+                    }
+                    cursor = finish;
+                    break;
                 case "move":
                 case "click":
                 case "right_click":
+                case "middle_click":
                 case "double_click":
+                case "triple_click":
                 case "scroll":
                     if (request.X < 0 || request.Y < 0 || request.X >= width || request.Y >= height)
                         throw new ArgumentException("Pointer coordinates must lie inside the approved window.");
@@ -105,8 +142,18 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
                         case "right_click":
                             Send([Mouse(0x0008), Mouse(0x0010)]);
                             break;
+                        case "middle_click":
+                            Send([Mouse(0x0020), Mouse(0x0040)]);
+                            break;
                         case "double_click":
-                            Send([Mouse(0x0002), Mouse(0x0004), Mouse(0x0002), Mouse(0x0004)]);
+                        case "triple_click":
+                            int count = request.Action == "double_click" ? 2 : 3;
+                            for (int i = 0; i < count; i++)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                VerifyPoint(window, target);
+                                Send([Mouse(0x0002), Mouse(0x0004)]);
+                            }
                             break;
                         case "scroll":
                             if (request.Amount is < 1 or > 10 || request.Direction is not ("up" or "down" or "left" or "right"))

@@ -74,9 +74,25 @@ internal sealed class ToolExecutionPipeline : IStreamingToolExecutionPipeline
         using (session.BeginFileEditTransactionBatch())
         {
             int index = 0;
+            bool computerActionFailed = false;
             while (index < toolCalls.Count)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+
+                if (computerActionFailed && IsComputerTool(toolCalls[index]))
+                {
+                    ConversationToolCall skipped = toolCalls[index];
+                    DateTimeOffset now = _timeProvider.GetUtcNow();
+                    ToolInvocationResult result = new(skipped.Id, skipped.Name,
+                        ToolResult.ExecutionError("Not executed: an earlier computer action in this batch failed or was denied. Inspect again.",
+                            """{"error":"computer_batch_stopped"}"""));
+                    await RecordToolCallStartedAsync(skipped, session, now, cancellationToken);
+                    await RecordToolCallCompletedAsync(skipped, result, session, now, now, cancellationToken);
+                    results[index++] = result;
+                    await CompleteToolExecutionAsync(new ToolExecutionRecord(skipped, result, now, now),
+                        session, executionPhase, onToolResult, cancellationToken);
+                    continue;
+                }
 
                 if (!CanRunInParallel(toolCalls[index]))
                 {
@@ -87,6 +103,8 @@ internal sealed class ToolExecutionPipeline : IStreamingToolExecutionPipeline
                         allowedToolNames,
                         cancellationToken);
                     results[index] = record.InvocationResult;
+                    if (IsComputerTool(toolCalls[index]) && !record.InvocationResult.Result.IsSuccess)
+                        computerActionFailed = true;
                     await CompleteToolExecutionAsync(
                         record,
                         session,
@@ -361,6 +379,9 @@ internal sealed class ToolExecutionPipeline : IStreamingToolExecutionPipeline
         {
         }
     }
+
+    private static bool IsComputerTool(ConversationToolCall toolCall)
+        => toolCall.Name is AgentToolNames.ComputerScreen or AgentToolNames.ComputerInput;
 
     private static bool CanRunInParallel(ConversationToolCall toolCall)
     {

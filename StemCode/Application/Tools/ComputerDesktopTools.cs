@@ -35,16 +35,19 @@ internal sealed class ComputerScreenTool(IComputerDesktopService desktop, ICompu
 internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerInput;
-    public string Description => "Perform one approved action in the exact foreground window identified by computer_screen. Coordinates are relative to its upper-left corner in the reported window units (macOS points or desktop pixels). Supports movement, left/right/double click, bounded scrolling, navigation keys and short plain text. Inspect again after changes. Never type credentials or operate unrelated or sensitive applications.";
+    public string Description => "Perform one approved action in the exact foreground window identified by computer_screen. Coordinates are relative to its upper-left corner in the reported window units (macOS points or desktop pixels). Supports movement, left/right/middle/double/triple click, bounded waits, same-window dragging and scrolling, navigation keys and short plain text. Inspect again after changes. Never type credentials or operate unrelated or sensitive applications.";
     public string PermissionRequirements => """
         {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
         """;
     public string Schema => """
         {"type":"object","properties":{
-          "action":{"type":"string","enum":["move","click","right_click","double_click","scroll","key","type"]},
+          "action":{"type":"string","enum":["move","click","right_click","middle_click","double_click","triple_click","drag","scroll","key","type","wait"]},
           "window_id":{"type":"string","description":"Exact window identifier from computer_screen inspect."},
           "x":{"type":"integer","minimum":0,"maximum":8191},
           "y":{"type":"integer","minimum":0,"maximum":8191},
+          "start_x":{"type":"integer","minimum":0,"maximum":8191},
+          "start_y":{"type":"integer","minimum":0,"maximum":8191},
+          "duration_ms":{"type":"integer","minimum":100,"maximum":5000},
           "direction":{"type":"string","enum":["up","down","left","right"]},
           "amount":{"type":"integer","minimum":1,"maximum":10},
           "key":{"type":"string","enum":["enter","escape","tab","backspace","delete","left","right","up","down","home","end","page_up","page_down","space"]},
@@ -65,10 +68,22 @@ internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComput
             case "move":
             case "click":
             case "right_click":
+            case "middle_click":
             case "double_click":
+            case "triple_click":
                 if (count != 4)
                     throw new ArgumentException("Pointer actions require action, window_id, x and y.");
                 return new ComputerDesktopRequest(action, ReadInt(arguments, "x", 0, 8191), ReadInt(arguments, "y", 0, 8191), WindowId: windowId);
+            case "drag":
+                if (count != 6)
+                    throw new ArgumentException("Drag requires action, window_id, start_x, start_y, x and y.");
+                return new ComputerDesktopRequest(action, ReadInt(arguments, "x", 0, 8191),
+                    ReadInt(arguments, "y", 0, 8191), WindowId: windowId,
+                    StartX: ReadInt(arguments, "start_x", 0, 8191), StartY: ReadInt(arguments, "start_y", 0, 8191));
+            case "wait":
+                if (count != 3)
+                    throw new ArgumentException("Wait requires action, window_id and duration_ms.");
+                return new ComputerDesktopRequest(action, WindowId: windowId, DurationMs: ReadInt(arguments, "duration_ms", 100, 5000));
             case "scroll":
                 string direction = ComputerDesktopToolSupport.ReadString(arguments, "direction");
                 if (count != 6 || direction is not ("up" or "down" or "left" or "right"))
