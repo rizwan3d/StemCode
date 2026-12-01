@@ -20,6 +20,7 @@ internal static class PermissionRequestDisplayFormatter
             AgentToolNames.FileRead => "Approve file read?",
             AgentToolNames.FileWrite => "Approve file write?",
             AgentToolNames.HeadlessBrowser => "Approve browser request?",
+            AgentToolNames.ComputerScreen or AgentToolNames.ComputerInput => "Approve desktop action once?",
             AgentToolNames.SearchFiles => "Approve file search?",
             AgentToolNames.ShellCommand => "Approve shell command?",
             AgentToolNames.TextSearch => "Approve text search?",
@@ -49,6 +50,7 @@ internal static class PermissionRequestDisplayFormatter
             AgentToolNames.FileRead => "read file",
             AgentToolNames.FileWrite => "write file",
             AgentToolNames.HeadlessBrowser => "open browser target",
+            AgentToolNames.ComputerScreen or AgentToolNames.ComputerInput => "perform desktop action",
             AgentToolNames.SearchFiles => "search path",
             AgentToolNames.ShellCommand => "run command",
             AgentToolNames.TextSearch => "search text in path",
@@ -109,6 +111,12 @@ internal static class PermissionRequestDisplayFormatter
             case AgentToolNames.FileWrite:
                 singularLabel = "File path";
                 pluralLabel = "File paths";
+                break;
+
+            case AgentToolNames.ComputerScreen:
+            case AgentToolNames.ComputerInput:
+                singularLabel = "Desktop action";
+                pluralLabel = "Desktop actions";
                 break;
 
             case AgentToolNames.WebSearch:

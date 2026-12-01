@@ -390,3 +390,7 @@ Open an [issue](https://github.com/rizwan3d/StemCode/issues) to report bugs or p
 ## License
 
 Apache License 2.0. See [LICENSE.txt](LICENSE.txt).
+
+## Computer integration
+
+Optional Windows desktop inspection, temporary screenshots, pointer and keyboard input are available through StemCode's permission-aware tools. See the [computer integration guide](docs/computer-integration.md) for opt-in, limitations and examples.

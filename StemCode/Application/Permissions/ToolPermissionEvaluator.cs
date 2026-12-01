@@ -67,6 +67,16 @@ internal sealed class ToolPermissionEvaluator
         List<string> subjects = [];
         List<string> dynamicToolTags = [];
 
+        bool isComputerTool = context.ToolExecutionContext.ToolName is AgentToolNames.ComputerScreen or AgentToolNames.ComputerInput;
+        if (isComputerTool)
+        {
+            if (_settings.AutoApproveAllTools)
+                return PermissionEvaluationResult.Denied("computer_automatic_approval_blocked", "Desktop tools require interactive approval; automatic tool approval must be disabled.");
+            if (!string.Equals(Environment.GetEnvironmentVariable(ComputerDesktopToolSupport.EnableVariable), "1", StringComparison.Ordinal))
+                return PermissionEvaluationResult.Denied("computer_disabled", "Desktop access is disabled. Enable it explicitly before launching StemCode.");
+            AddSubject(subjects, context.ToolExecutionContext.Arguments.GetRawText());
+        }
+
         foreach (FilePathPermissionRule rule in permissionPolicy.FilePaths)
         {
             PermissionEvaluationResult result = EvaluateFilePathRule(
@@ -161,6 +171,10 @@ internal sealed class ToolPermissionEvaluator
             request,
             context.ToolExecutionContext.Session.PermissionOverrides,
             GetFallbackMode(permissionPolicy.ApprovalMode, sandboxEscalationRequested));
+
+        // A persistent allow rule must not silently authorize a live desktop action.
+        if (isComputerTool && effectiveMode != PermissionMode.Deny)
+            effectiveMode = PermissionMode.Ask;
 
         return effectiveMode switch
         {

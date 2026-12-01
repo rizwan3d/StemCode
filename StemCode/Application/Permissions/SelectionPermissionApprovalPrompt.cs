@@ -18,6 +18,20 @@ internal sealed class SelectionPermissionApprovalPrompt : IPermissionApprovalPro
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        if (request.Request.ToolName is StemCode.Application.Tools.AgentToolNames.ComputerScreen or StemCode.Application.Tools.AgentToolNames.ComputerInput)
+        {
+            return _selectionPrompt.PromptAsync(new SelectionPromptRequest<PermissionApprovalChoice>(
+                PermissionRequestDisplayFormatter.BuildApprovalTitle(request.Request),
+                [
+                    new SelectionPromptOption<PermissionApprovalChoice>("Deny once", PermissionApprovalChoice.DenyOnce, "Do not access the desktop."),
+                    new SelectionPromptOption<PermissionApprovalChoice>("Allow once", PermissionApprovalChoice.AllowOnce, "Run only this desktop action.")
+                ],
+                PermissionRequestDisplayFormatter.BuildPromptDescription(request),
+                DefaultIndex: 0,
+                AllowCancellation: true,
+                AutoSelectAfter: null), cancellationToken);
+        }
+
         SelectionPromptRequest<PermissionApprovalChoice> selectionRequest = new(
             PermissionRequestDisplayFormatter.BuildApprovalTitle(request.Request),
             [
