@@ -27,10 +27,14 @@ internal sealed class WaylandComputerDesktopService : IComputerDesktopService
         if (request.Action != "observe")
             throw new PlatformNotSupportedException("Wayland does not expose a verified target window to this backend. Use computer_screen observe for a user-selected screenshot; automated input is unavailable.");
 
+        request.AuthorizeApplication?.Invoke(null);
         string python = ComputerProcess.FindSystemExecutable("python3");
         byte[] png = await ComputerProcess.RunAsync(python, ["-I", "-c", ScreenshotHelper],
-            ComputerPngEncoder.MaxEncodedBytes, token, timeoutSeconds: 55);
-        (int width, int height) = ComputerImageValidation.ReadPngDimensions(png);
+            ComputerImageTransform.MaxSourceBytes, token, timeoutSeconds: 55);
+        if (png.Length < 24) throw new InvalidOperationException("Invalid portal image.");
+        int width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16));
+        int height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20));
+        png = ComputerImageTransform.FromPng(png, request, width, height);
         return new ComputerDesktopResult("observe", width, height, -1, -1, "", "",
             "User-selected portal screenshot", png, "wayland-portal", false);
     }
@@ -96,7 +100,7 @@ internal sealed class WaylandComputerDesktopService : IComputerDesktopService
             path = Gio.File.new_for_uri(uri).get_path()
             if not path or not os.path.isabs(path):
                 raise RuntimeError('Invalid portal image path')
-            limit = 4 * 1024 * 1024
+            limit = 32 * 1024 * 1024
             fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
             with os.fdopen(fd, 'rb') as image:
                 info = os.fstat(image.fileno())

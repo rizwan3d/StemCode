@@ -54,6 +54,7 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
             string application;
             using (Process process = Process.GetProcessById(checked((int)pid)))
                 application = process.ProcessName;
+            request.AuthorizeApplication?.Invoke(application);
             StringBuilder title = new(512);
             GetWindowText(window, title, title.Capacity);
             int width = checked(bounds.Right - bounds.Left);
@@ -65,7 +66,24 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
                 throw new Win32Exception(Marshal.GetLastWin32Error());
 
             byte[]? screenshot = null;
-            if (request.Action is not ("inspect" or "screenshot"))
+            string originalAction = request.Action;
+            IReadOnlyList<ComputerElement>? elements = null;
+            if (request.Action is "tree" or "element_click")
+            {
+                elements = Task.Run(() => ComputerAccessibility.WindowsAsync(unchecked((ulong)window.ToInt64()), pid,
+                    bounds.Left, bounds.Top, width, height, cancellationToken), cancellationToken).GetAwaiter().GetResult();
+                VerifyForeground(window);
+                if (!GetWindowRect(window, out Rect current) || current.Left != bounds.Left || current.Top != bounds.Top ||
+                    current.Right != bounds.Right || current.Bottom != bounds.Bottom)
+                    throw new InvalidOperationException("Window geometry changed during accessibility inspection.");
+                if (request.Action == "element_click")
+                {
+                    (int x, int y) = ComputerAccessibility.Resolve(elements, request);
+                    request = request with { Action = "click", X = x, Y = y };
+                    elements = null;
+                }
+            }
+            if (request.Action is not ("inspect" or "screenshot" or "zoom" or "tree"))
             {
                 VerifyForeground(window);
                 // Prevent a held modifier from turning plain input into an unintended shortcut.
@@ -77,9 +95,11 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
             switch (request.Action)
             {
                 case "inspect":
+                case "tree":
                     break;
                 case "screenshot":
-                    screenshot = Capture(window, width, height, cancellationToken);
+                case "zoom":
+                    screenshot = Capture(window, width, height, request, cancellationToken);
                     VerifyForeground(window);
                     break;
                 case "drag":
@@ -196,8 +216,8 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
                 default:
                     throw new ArgumentException("Unsupported computer action.");
             }
-            return new ComputerDesktopResult(request.Action, width, height, cursor.X - bounds.Left, cursor.Y - bounds.Top,
-                windowId, title.ToString(), application, screenshot);
+            return new ComputerDesktopResult(originalAction, width, height, cursor.X - bounds.Left, cursor.Y - bounds.Top,
+                windowId, title.ToString(), application, screenshot, Elements: elements);
         }
         finally
         {
@@ -219,10 +239,10 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
             throw new InvalidOperationException("The target point is covered by a different window or is not visible.");
     }
 
-    private static byte[] Capture(nint window, int width, int height, CancellationToken cancellationToken)
+    private static byte[] Capture(nint window, int width, int height, ComputerDesktopRequest request, CancellationToken cancellationToken)
     {
-        if ((long)width * height > ComputerPngEncoder.MaxPixels)
-            throw new InvalidOperationException("Resize the window below four million pixels before capturing it.");
+        if ((long)width * height > ComputerImageTransform.MaxSourcePixels)
+            throw new InvalidOperationException("Resize the window below 24 million source pixels before capturing it.");
         nint screen = GetDC(0);
         if (screen == 0)
             throw new InvalidOperationException("Unable to allocate a display context.");
@@ -256,7 +276,7 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
             VerifyForeground(window);
             byte[] bytes = new byte[byteCount];
             Marshal.Copy(pixels, bytes, 0, bytes.Length);
-            return ComputerPngEncoder.Encode(bytes, width, height);
+            return ComputerImageTransform.FromPixels(bytes, width, height, request, width, height);
         }
         finally
         {

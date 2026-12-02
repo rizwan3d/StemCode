@@ -32,18 +32,34 @@ internal sealed class MacComputerDesktopService : IComputerDesktopService
 
         await Task.Delay(TimeSpan.FromSeconds(3), token);
         Window window = FocusedWindow();
+        request.AuthorizeApplication?.Invoke(window.Application);
         if (request.Action != "inspect" && request.WindowId != window.Identity)
             throw new InvalidOperationException("Foreground window changed. Inspect again.");
         byte[]? image = null;
-        if (request.Action == "screenshot")
+        string originalAction = request.Action;
+        IReadOnlyList<ComputerElement>? elements = null;
+        if (request.Action is "tree" or "element_click")
+        {
+            elements = ReadAccessibility(window, token);
+            Verify(window);
+            if (request.Action == "element_click")
+            {
+                (int x, int y) = ComputerAccessibility.Resolve(elements, request);
+                request = request with { Action = "click", X = x, Y = y };
+                elements = null;
+            }
+        }
+        if (request.Action is "screenshot" or "zoom")
         {
             if (CGPreflightScreenCaptureAccess() == 0)
                 throw new InvalidOperationException("Grant Screen Recording permission in macOS System Settings before capturing a window.");
-            if (window.Bounds.Width * window.Bounds.Height > ComputerPngEncoder.MaxPixels)
+            if (window.Bounds.Width * window.Bounds.Height > ComputerImageTransform.MaxSourcePixels)
                 throw new InvalidOperationException("Resize the window before capturing it.");
             image = await CaptureAsync(window, token);
+            image = ComputerImageTransform.FromPng(image, request, (int)window.Bounds.Width, (int)window.Bounds.Height);
+            Verify(window);
         }
-        else if (request.Action != "inspect")
+        else if (request.Action is not ("inspect" or "tree"))
         {
             if ((CGEventSourceFlagsState(0) & 0x001e0000ul) != 0 ||
                 CGEventSourceButtonState(0, 0) != 0 || CGEventSourceButtonState(0, 1) != 0 ||
@@ -160,9 +176,9 @@ internal sealed class MacComputerDesktopService : IComputerDesktopService
             }
         }
         Point cursor = Cursor();
-        return new ComputerDesktopResult(request.Action, (int)window.Bounds.Width, (int)window.Bounds.Height,
+        return new ComputerDesktopResult(originalAction, (int)window.Bounds.Width, (int)window.Bounds.Height,
             (int)(cursor.X - window.Bounds.X), (int)(cursor.Y - window.Bounds.Y),
-            window.Identity, window.Title, window.Application, image);
+            window.Identity, window.Title, window.Application, image, Elements: elements);
     }
 
     private static async Task<byte[]> CaptureAsync(Window window, CancellationToken token)
@@ -176,11 +192,10 @@ internal sealed class MacComputerDesktopService : IComputerDesktopService
                 ["-x", "-o", "-l", window.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), "-t", "png", path], 16_384, token);
             Verify(window);
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (stream.Length < 1 || stream.Length > ComputerPngEncoder.MaxEncodedBytes)
+            if (stream.Length < 1 || stream.Length > ComputerImageTransform.MaxSourceBytes)
                 throw new InvalidOperationException("Window screenshot exceeds the supported size. Resize the window.");
             byte[] png = new byte[(int)stream.Length];
             await stream.ReadExactlyAsync(png, token);
-            ComputerImageValidation.ReadPngDimensions(png);
             return png;
         }
         finally { directory.Delete(recursive: true); }
@@ -199,6 +214,94 @@ internal sealed class MacComputerDesktopService : IComputerDesktopService
         Window? hit = ListWindows().FirstOrDefault(window => window.Bounds.Contains(point));
         if (hit?.Identity != expected.Identity)
             throw new InvalidOperationException("The requested point is obscured by another window.");
+    }
+
+    private static IReadOnlyList<ComputerElement> ReadAccessibility(Window window, CancellationToken token)
+    {
+        nint system = AXUIElementCreateSystemWide();
+        nint app = 0, root = 0;
+        List<ComputerElement> elements = [];
+        int visited = 0;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            app = Attribute(system, "AXFocusedApplication");
+            if (AXUIElementGetPid(app, out int pid) != 0 || pid != window.Pid)
+                throw new InvalidOperationException("Focused application changed.");
+            AXUIElementSetMessagingTimeout(app, 0.5f);
+            root = Attribute(app, "AXFocusedWindow");
+            AXUIElementSetMessagingTimeout(root, 0.5f);
+            nint position = OptionalAttribute(root, "AXPosition"), size = OptionalAttribute(root, "AXSize");
+            try
+            {
+                if (position == 0 || size == 0 || AXValueGetValue(position, 1, out Point origin) == 0 ||
+                    AXValueGetValue(size, 2, out Point extent) == 0 ||
+                    Math.Abs(origin.X - window.Bounds.X) > 2 || Math.Abs(origin.Y - window.Bounds.Y) > 2 ||
+                    Math.Abs(extent.X - window.Bounds.Width) > 2 || Math.Abs(extent.Y - window.Bounds.Height) > 2)
+                    throw new InvalidOperationException("Accessibility root does not match the approved window.");
+            }
+            finally { Release(size); Release(position); }
+            Visit(root, 0, "0");
+            return elements;
+        }
+        finally { Release(root); Release(app); Release(system); }
+
+        void Visit(nint node, int depth, string path)
+        {
+            token.ThrowIfCancellationRequested();
+            if (node == 0 || depth > ComputerAccessibility.MaxDepth ||
+                visited >= ComputerAccessibility.MaxNodes || timer.Elapsed > TimeSpan.FromSeconds(8)) return;
+            visited++;
+            AXUIElementSetMessagingTimeout(node, 0.25f);
+            string role = ReadStringAttribute(node, "AXRole");
+            string subrole = ReadStringAttribute(node, "AXSubrole");
+            if (role.Contains("secure", StringComparison.OrdinalIgnoreCase) || subrole.Contains("secure", StringComparison.OrdinalIgnoreCase) ||
+                role.Contains("password", StringComparison.OrdinalIgnoreCase)) return;
+            // Never read AXValue, selected text, help text or descriptions of editable controls.
+            string name = ReadStringAttribute(node, "AXTitle");
+            nint position = OptionalAttribute(node, "AXPosition"), size = OptionalAttribute(node, "AXSize");
+            nint enabled = OptionalAttribute(node, "AXEnabled");
+            try
+            {
+                if (position != 0 && size != 0 && AXValueGetValue(position, 1, out Point origin) != 0 &&
+                    AXValueGetValue(size, 2, out Point extent) != 0 &&
+                    double.IsFinite(origin.X) && double.IsFinite(origin.Y) && double.IsFinite(extent.X) && double.IsFinite(extent.Y))
+                {
+                    ComputerElement? element = ComputerAccessibility.Create(path, name, role,
+                        (int)Math.Floor(origin.X - window.Bounds.X), (int)Math.Floor(origin.Y - window.Bounds.Y),
+                        (int)Math.Floor(extent.X), (int)Math.Floor(extent.Y), depth,
+                        enabled != 0 && CFGetTypeID(enabled) == CFBooleanGetTypeID() && CFBooleanGetValue(enabled) != 0,
+                        (int)window.Bounds.Width, (int)window.Bounds.Height);
+                    if (element is not null) elements.Add(element);
+                }
+            }
+            finally { Release(enabled); Release(size); Release(position); }
+            if (depth == ComputerAccessibility.MaxDepth) return;
+            nint children = OptionalAttribute(node, "AXChildren");
+            try
+            {
+                if (children == 0 || CFGetTypeID(children) != CFArrayGetTypeID()) return;
+                nint count = CFArrayGetCount(children);
+                for (nint i = 0; i < count && i < ComputerAccessibility.MaxNodes && visited < ComputerAccessibility.MaxNodes &&
+                    timer.Elapsed <= TimeSpan.FromSeconds(8); i++)
+                    Visit(CFArrayGetValueAtIndex(children, i), depth + 1, path + "." + i);
+            }
+            finally { Release(children); }
+        }
+    }
+
+    private static string ReadStringAttribute(nint node, string name)
+    {
+        nint value = OptionalAttribute(node, name);
+        try { return value != 0 && CFGetTypeID(value) == CFStringGetTypeID() ? StringValue(value) : ""; }
+        finally { Release(value); }
+    }
+
+    private static nint OptionalAttribute(nint node, string name)
+    {
+        nint key = Key(name);
+        try { return AXUIElementCopyAttributeValue(node, key, out nint value) == 0 ? value : 0; }
+        finally { Release(key); }
     }
 
     private static Window FocusedWindow()
@@ -328,6 +431,11 @@ internal sealed class MacComputerDesktopService : IComputerDesktopService
     [DllImport(CG)] private static extern void CGEventSetIntegerValueField(nint ev, uint field, long value);
     [DllImport(CG)] private static extern void CGEventSetFlags(nint ev, ulong flags);
     [DllImport(CG)] private static extern void CGEventPost(uint location, nint ev);
+    [DllImport(CF)] private static extern nuint CFGetTypeID(nint value);
+    [DllImport(CF)] private static extern nuint CFStringGetTypeID();
+    [DllImport(CF)] private static extern nuint CFArrayGetTypeID();
+    [DllImport(CF)] private static extern nuint CFBooleanGetTypeID();
+    [DllImport(CF)] private static extern byte CFBooleanGetValue(nint value);
     [DllImport(CF)] private static extern void CFRelease(nint value);
     [DllImport(CF)] private static extern nint CFArrayGetCount(nint array);
     [DllImport(CF)] private static extern nint CFArrayGetValueAtIndex(nint array, nint index);

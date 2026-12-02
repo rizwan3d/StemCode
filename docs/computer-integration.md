@@ -40,7 +40,7 @@ A local X11 display generally has a name such as :0 or :1. Native Wayland and XW
 
 ### Native Wayland observation
 
-Enable access using the same project or global command. The tool `computer_screen` with `{"action":"inspect"}` reports the backend and whether window input is available. On Wayland, `{"action":"observe"}` requests an interactive desktop screenshot through the system portal. Select only the intended window or region if the compositor offers that option; cancel if it cannot exclude sensitive content. The capture is limited to four million pixels and four MiB of PNG. The portal may retain its screenshot file; StemCode does not delete arbitrary portal-returned files.
+Enable access using the same project or global command. The tool `computer_screen` with `{"action":"inspect"}` reports the backend and whether window input is available. On Wayland, `{"action":"observe"}` requests an interactive desktop screenshot through the system portal. Select only the intended window or region if the compositor offers that option; cancel if it cannot exclude sensitive content. The source capture is limited to 24 million pixels and 32 MiB; the returned image is automatically resized to at most four MiB of PNG. The portal may retain its screenshot file; StemCode does not delete arbitrary portal-returned files.
 
 The portal must support interactive screenshot requests. Desktop-specific behavior and package names vary by distribution and release. Install Python 3 with the distribution's PyGObject bindings and the appropriate desktop portal backend. On Wayland there is no verified window identifier, so all automated pointer and keyboard actions are explicitly rejected rather than falling back to XWayland or global input.
 
@@ -105,15 +105,49 @@ Remove-Item Env:STEMCODE_ENABLE_COMPUTER
 
 The identifier above is only an example; always copy the identifier returned by inspection. Coordinates are relative to the upper-left corner of the window, not the desktop: Windows and Linux report pixels, while macOS reports logical points. Screenshot results include image_width and image_height. On Retina displays convert image coordinates to window coordinates using the reported width/image_width and height/image_height ratios. Cursor coordinates may be outside the window. Navigation keys include enter, escape, tab, backspace, delete, arrows, home, end, page_up, page_down and space. Arbitrary shortcuts, clipboard access, app launching and background recording are not available.
 
+## Advanced observation and semantic input
+
+Screenshots are resized automatically to a maximum edge of 1600 pixels by default, without enlargement. An optional max_edge of 256–1920 pixels changes that ceiling. Very detailed images are further reduced to fit the four MiB result limit. Native captures use a bounded non-interlaced 8-bit PNG decoder or raw window pixels. Unsupported image formats fail safely.
+
+| Tool action | Arguments | Behavior |
+| --- | --- | --- |
+| screenshot | window_id, optional max_edge | Automatically resize the approved window image |
+| zoom | window_id, x, y, width, height, optional max_edge | Crop a region from a fresh native-resolution capture before resizing |
+| tree | window_id | Read a bounded accessibility hierarchy from the verified window |
+| element_click | window_id, element_id, element_name, element_role | Resolve a fresh clickable element and click its verified center |
+
+Region coordinates use the reported window units. Image results include image_origin_x, image_origin_y, image_region_width, image_region_height, image_width and image_height. Convert image pixels to window coordinates using the region origin and region-to-image size ratios. The zoom action does not invent extra image detail.
+
+Accessibility inspection uses Windows UI Automation through system Windows PowerShell, macOS AX accessibility APIs, or Linux X11 AT-SPI through Python 3/PyGObject and the Atspi 2.0 bindings. It returns up to 60 nodes, six levels deep, with roles, labels, bounds, depth and clickable flags. It deliberately excludes editable values and secure/password nodes; labels themselves may still contain private information. Applications that do not expose accessibility metadata may return an incomplete tree or fail. Each inspection requires explicit approval. Element identifiers include the path, label, role and bounds; stale or ambiguous identifiers fail, and only a limited set of enabled, visible control roles can be clicked. Focus and hit-testing are rechecked by the native backend. Wayland supports user-selected screenshot observation and resizing only; no window-specific zoom, accessibility targeting or input is claimed.
+
+## Application policy
+
+Application rules are local user preferences, stored outside the repository. Use the exact application name returned by an approved inspection. Rules apply across projects and are case-insensitive.
+
+| Command | Effect |
+| --- | --- |
+| `/computer app list` | List current rules and allowlist mode |
+| `/computer app allow TextEdit` | Permit the named application under the allowlist |
+| `/computer app deny TextEdit` | Block the named application |
+| `/computer app reset TextEdit` | Remove its rule |
+| `/computer app restrict on` | Deny applications without an explicit allow rule |
+| `/computer app restrict off` | Restore the default of permitting unlisted applications |
+
+An application allow never grants screenshot or input approval; project/global enablement and the existing consent prompts still apply. Application names are not cryptographically verified identities or OS sandbox rules. When any application is denied or allowlist mode is active, Wayland portal observation is blocked because the portal does not identify a verified application.
+
+## Session reservation
+
+Use `/computer reserve` to hold the per-user desktop action lock for the current session, after enabling computer integration. Other sessions and independent StemCode processes cannot acquire the lock while it is held. Use `/computer release` to release a reservation from the owning process, including after switching sessions. `/computer status` displays local reservation ownership. Closing the process releases its file handle. Reservations do not persist across restarts, prevent other desktop programs from using the computer, or authorize any action automatically.
+
 ## Privacy and reliability
 
 Screenshots and input require one-time approval with deny as the default and no approval timeout. Automatic approval can remain enabled for ordinary tools and metadata-only inspection. A screenshot is an in-memory PNG attachment in the active conversation and may be sent to the configured provider. Image bytes are not stored as part of the tool's JSON result. Windows and Linux X11 use in-memory capture; Wayland reads the user-approved portal image without copying it to a new local file. macOS uses a private temporary directory that is deleted after capture (a crash may leave files behind). Only the latest visual observation is retained in the request message list; earlier images are removed when replaced. Provider-side retention depends on the configured provider. Do not capture private data or enter credentials.
 
-Window identity, foreground focus, pointer hit-testing and held keyboard modifiers are checked before input. These checks reduce accidental actions but are not an operating-system security boundary; focus can change while input is in flight. Some applications do not implement window rendering, so screenshots may be blank or fail. X11 is not an isolation boundary: occluded regions may render incorrectly. macOS requires a uniquely matched focused window; ambiguous windows fail closed. Window rendering is bounded to four million pixels and four MiB of encoded PNG, and a window message timeout limits waiting for an unresponsive application. Resize the window if necessary. After partial input failure, inspect before retrying.
+Window identity, foreground focus, pointer hit-testing and held keyboard modifiers are checked before input. These checks reduce accidental actions but are not an operating-system security boundary; focus can change while input is in flight. Some applications do not implement window rendering, so screenshots may be blank or fail. X11 is not an isolation boundary: occluded regions may render incorrectly. macOS requires a uniquely matched focused window; ambiguous windows fail closed. Window capture is bounded to 24 million source pixels and 32 MiB of encoded source PNG. Returned images are limited to four MiB of encoded PNG, and a window message timeout limits waiting for an unresponsive application. Resize the window if necessary. After partial input failure, inspect before retrying.
 
 ### Action sequencing and concurrency
 
-Computer actions run sequentially. If an action fails or is denied, later computer calls in the same batch are marked not executed. Independent non-computer tools retain their normal execution policy. Each desktop action holds a per-user local file lease to prevent simultaneous calls by separate StemCode processes. This is an action-level lock, not a session reservation. Dragging is restricted to a single verified window; intermediate points are checked and a button release is attempted in a finally block, even after cancellation. On X11, dragging requires libXtst.so.6 and the XTest extension. A failed drag may have partially changed the application; do not retry without observing it.
+Computer actions run sequentially. If an action fails or is denied, later computer calls in the same batch are marked not executed. Independent non-computer tools retain their normal execution policy. Each desktop action holds a per-user local file lease to prevent simultaneous calls by separate StemCode processes. A session can hold the same lock between actions using the reserve command. Dragging is restricted to a single verified window; intermediate points are checked and a button release is attempted in a finally block, even after cancellation. On X11, dragging requires libXtst.so.6 and the XTest extension. A failed drag may have partially changed the application; do not retry without observing it.
 
 ## Competitive capability review
 
@@ -126,9 +160,9 @@ The implementation was compared against the public [Claude computer-use tool](ht
 | Sequential computer calls and stopping after failure | Implemented |
 | Cross-process exclusion | Action-level per-user lock |
 | Project and global consent | Implemented |
-| Application-specific persistent consent | Not implemented |
-| Screenshot resizing and region zoom | Not implemented |
-| Accessibility-tree element targeting | Not implemented |
+| Application-specific policy and optional allowlist | Implemented; local name-based rules |
+| Screenshot resizing and region zoom | Implemented; portal observation resizing only on Wayland |
+| Accessibility-tree element targeting | Implemented on Windows, macOS and X11; native validation pending |
 | Native Wayland pointer and keyboard control | Not implemented; interactive portal observation only |
 | Arbitrary held keys and modifier combinations | Deliberately excluded from this window-scoped input model |
 

@@ -2,7 +2,7 @@ using StemCode.Application.Abstractions;
 
 namespace StemCode.Infrastructure.Tools;
 
-internal sealed class ComputerDesktopService(IUserDataPathProvider paths) : IComputerDesktopService
+internal sealed class ComputerDesktopService(IComputerSessionControls sessions, IComputerApplicationPolicy applications) : IComputerDesktopService
 {
     private readonly IComputerDesktopService _backend = OperatingSystem.IsWindows()
         ? new WindowsComputerDesktopService()
@@ -19,19 +19,17 @@ internal sealed class ComputerDesktopService(IUserDataPathProvider paths) : ICom
         await Gate.WaitAsync(cancellationToken);
         try
         {
-            // File-share exclusion coordinates independent StemCode processes for this user.
-            string directory = Path.GetDirectoryName(paths.GetConfigurationFilePath())!;
-            Directory.CreateDirectory(directory);
-            using FileStream lease = AcquireLease(Path.Combine(directory, "computer-action.lock"));
+            using IDisposable lease = sessions.BeginAction(request.SessionId);
+            request = request with { AuthorizeApplication = applications.Authorize };
             if (request.Action == "wait")
             {
                 if (request.DurationMs is < 100 or > 5000)
                     throw new ArgumentException("Wait must be between 100 and 5000 milliseconds.");
-                ComputerDesktopResult before = await _backend.ExecuteAsync(new ComputerDesktopRequest("inspect"), cancellationToken);
+                ComputerDesktopResult before = await _backend.ExecuteAsync(request with { Action = "inspect" }, cancellationToken);
                 if (!before.WindowInputSupported || before.WindowId != request.WindowId)
                     throw new InvalidOperationException("The approved window is not available.");
                 await Task.Delay(request.DurationMs, cancellationToken);
-                ComputerDesktopResult after = await _backend.ExecuteAsync(new ComputerDesktopRequest("inspect"), cancellationToken);
+                ComputerDesktopResult after = await _backend.ExecuteAsync(request with { Action = "inspect" }, cancellationToken);
                 if (after.WindowId != before.WindowId || after.Width != before.Width || after.Height != before.Height)
                     throw new InvalidOperationException("Window identity or dimensions changed during the wait.");
                 return after with { Action = "wait" };

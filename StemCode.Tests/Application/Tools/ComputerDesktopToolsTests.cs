@@ -21,6 +21,7 @@ public sealed class ComputerDesktopToolsTests
     [InlineData("""{"action":"triple_click","window_id":"123:456","x":1,"y":2}""", "triple_click")]
     [InlineData("""{"action":"wait","window_id":"123:456","duration_ms":500}""", "wait")]
     [InlineData("""{"action":"drag","window_id":"123:456","start_x":10,"start_y":20,"x":30,"y":40}""", "drag")]
+    [InlineData("""{"action":"element_click","window_id":"123:456","element_id":"ABCDEF0123456789ABCDEF01","element_name":"Save","element_role":"Button"}""", "element_click")]
     public void AcceptsSupportedInput(string json, string action)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
@@ -51,6 +52,16 @@ public sealed class ComputerDesktopToolsTests
     {
         using JsonDocument doc = JsonDocument.Parse("""{"action":"observe"}""");
         ComputerScreenTool.Parse(doc.RootElement).Action.Should().Be("observe");
+    }
+
+    [Theory]
+    [InlineData("""{"action":"tree","window_id":"123:456"}""", "tree")]
+    [InlineData("""{"action":"zoom","window_id":"123:456","x":10,"y":20,"width":50,"height":60,"max_edge":1920}""", "zoom")]
+    [InlineData("""{"action":"screenshot","window_id":"123:456","max_edge":800}""", "screenshot")]
+    public void ParsesAdvancedScreenActions(string json, string action)
+    {
+        using JsonDocument doc = JsonDocument.Parse(json);
+        ComputerScreenTool.Parse(doc.RootElement).Action.Should().Be(action);
     }
 
     [Fact]

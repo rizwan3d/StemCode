@@ -8,12 +8,12 @@ namespace StemCode.Application.Tools;
 internal sealed class ComputerScreenTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerScreen;
-    public string Description => "Inspect a foreground window on Windows, Linux X11 or macOS and capture it by window_id. On Wayland, inspect reports capabilities and observe requests a user-selected screenshot through the desktop portal. Visual capture requires individual consent. Screenshots may be sent to the configured provider; never capture sensitive information.";
+    public string Description => "Inspect a foreground window on Windows, Linux X11 or macOS and capture it by window_id, automatically resizing the result. Zoom crops the native window image before resizing. Tree reads bounded accessibility roles and labels without editable values. On Wayland, inspect reports capabilities and observe requests a user-selected screenshot through the desktop portal. Visual capture requires individual consent. Screenshots may be sent to the configured provider; never capture sensitive information.";
     public string PermissionRequirements => """
         {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
         """;
     public string Schema => """
-        {"type":"object","properties":{"action":{"type":"string","enum":["inspect","screenshot","observe"]},"window_id":{"type":"string","description":"Required for screenshot; copy the exact window_id from inspect."}},"required":["action"],"additionalProperties":false}
+        {"type":"object","properties":{"action":{"type":"string","enum":["inspect","screenshot","zoom","tree","observe"]},"window_id":{"type":"string","description":"Required for screenshot or zoom; copy the exact window_id from inspect."},"x":{"type":"integer","minimum":0,"maximum":8191},"y":{"type":"integer","minimum":0,"maximum":8191},"width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},"max_edge":{"type":"integer","minimum":256,"maximum":1920}},"required":["action"],"additionalProperties":false}
         """;
 
     public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
@@ -22,12 +22,22 @@ internal sealed class ComputerScreenTool(IComputerDesktopService desktop, ICompu
     internal static ComputerDesktopRequest Parse(JsonElement arguments)
     {
         string action = ComputerDesktopToolSupport.ReadString(arguments, "action");
+        int count = arguments.EnumerateObject().Count();
+        bool hasEdge = arguments.TryGetProperty("max_edge", out _);
+        int edge = hasEdge ? ComputerInputTool.ReadInt(arguments, "max_edge", 256, 1920) : 0;
         return action switch
         {
-            "inspect" or "observe" when arguments.EnumerateObject().Count() == 1 => new ComputerDesktopRequest(action),
-            "screenshot" when arguments.EnumerateObject().Count() == 2 =>
-                new ComputerDesktopRequest(action, WindowId: ComputerDesktopToolSupport.ReadWindowId(arguments)),
-            _ => throw new ArgumentException("Inspect and observe require only action; screenshot requires action and window_id.")
+            "inspect" when count == 1 => new ComputerDesktopRequest(action),
+            "observe" when count == 1 + (hasEdge ? 1 : 0) => new ComputerDesktopRequest(action, MaxImageEdge: edge),
+            "tree" when count == 2 && !hasEdge => new ComputerDesktopRequest(action, WindowId: ComputerDesktopToolSupport.ReadWindowId(arguments)),
+            "screenshot" when count == 2 + (hasEdge ? 1 : 0) =>
+                new ComputerDesktopRequest(action, WindowId: ComputerDesktopToolSupport.ReadWindowId(arguments), MaxImageEdge: edge),
+            "zoom" when count == 6 + (hasEdge ? 1 : 0) =>
+                new ComputerDesktopRequest(action, ComputerInputTool.ReadInt(arguments, "x", 0, 8191),
+                    ComputerInputTool.ReadInt(arguments, "y", 0, 8191), WindowId: ComputerDesktopToolSupport.ReadWindowId(arguments),
+                    RegionWidth: ComputerInputTool.ReadInt(arguments, "width", 1, 8192),
+                    RegionHeight: ComputerInputTool.ReadInt(arguments, "height", 1, 8192), MaxImageEdge: edge),
+            _ => throw new ArgumentException("Invalid screen action arguments.")
         };
     }
 }
@@ -35,18 +45,21 @@ internal sealed class ComputerScreenTool(IComputerDesktopService desktop, ICompu
 internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerInput;
-    public string Description => "Perform one approved action in the exact foreground window identified by computer_screen. Coordinates are relative to its upper-left corner in the reported window units (macOS points or desktop pixels). Supports movement, left/right/middle/double/triple click, bounded waits, same-window dragging and scrolling, navigation keys and short plain text. Inspect again after changes. Never type credentials or operate unrelated or sensitive applications.";
+    public string Description => "Perform one approved action in the exact foreground window identified by computer_screen. Coordinates are relative to its upper-left corner in the reported window units (macOS points or desktop pixels). Supports semantic element clicks, movement, left/right/middle/double/triple click, bounded waits, same-window dragging and scrolling, navigation keys and short plain text. Inspect again after changes. Never type credentials or operate unrelated or sensitive applications.";
     public string PermissionRequirements => """
         {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
         """;
     public string Schema => """
         {"type":"object","properties":{
-          "action":{"type":"string","enum":["move","click","right_click","middle_click","double_click","triple_click","drag","scroll","key","type","wait"]},
+          "action":{"type":"string","enum":["move","click","right_click","middle_click","double_click","triple_click","drag","element_click","scroll","key","type","wait"]},
           "window_id":{"type":"string","description":"Exact window identifier from computer_screen inspect."},
           "x":{"type":"integer","minimum":0,"maximum":8191},
           "y":{"type":"integer","minimum":0,"maximum":8191},
           "start_x":{"type":"integer","minimum":0,"maximum":8191},
           "start_y":{"type":"integer","minimum":0,"maximum":8191},
+          "element_id":{"type":"string","description":"Exact identifier from the latest accessibility tree."},
+          "element_name":{"type":"string","maxLength":120},
+          "element_role":{"type":"string","maxLength":120},
           "duration_ms":{"type":"integer","minimum":100,"maximum":5000},
           "direction":{"type":"string","enum":["up","down","left","right"]},
           "amount":{"type":"integer","minimum":1,"maximum":10},
@@ -74,6 +87,16 @@ internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComput
                 if (count != 4)
                     throw new ArgumentException("Pointer actions require action, window_id, x and y.");
                 return new ComputerDesktopRequest(action, ReadInt(arguments, "x", 0, 8191), ReadInt(arguments, "y", 0, 8191), WindowId: windowId);
+            case "element_click":
+                if (count != 5)
+                    throw new ArgumentException("Element click requires action, window_id, element_id, element_name and element_role.");
+                string id = ComputerDesktopToolSupport.ReadString(arguments, "element_id");
+                string name = ComputerDesktopToolSupport.ReadString(arguments, "element_name");
+                string role = ComputerDesktopToolSupport.ReadString(arguments, "element_role");
+                if (id.Length != 24 || !id.All(char.IsAsciiHexDigitUpper) ||
+                    name.Length > 120 || role.Length > 120 || name.Any(char.IsControl) || role.Any(char.IsControl))
+                    throw new ArgumentException("Use exact element identity, name and role from the accessibility tree.");
+                return new ComputerDesktopRequest(action, WindowId: windowId, ElementId: id, ElementName: name, ElementRole: role);
             case "drag":
                 if (count != 6)
                     throw new ArgumentException("Drag requires action, window_id, start_x, start_y, x and y.");
@@ -105,7 +128,7 @@ internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComput
         }
     }
 
-    private static int ReadInt(JsonElement arguments, string name, int min, int max)
+    internal static int ReadInt(JsonElement arguments, string name, int min, int max)
     {
         if (!arguments.TryGetProperty(name, out JsonElement value) ||
             value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int result) ||
@@ -161,7 +184,7 @@ internal static class ComputerDesktopToolSupport
             if (!IsEnabled(accessSettings, context.Session.WorkspacePath))
                 return ToolResultFactory.PermissionDenied("computer_disabled", "Desktop access is disabled. Use /computer enable project or /computer enable global.");
 
-            ComputerDesktopResult result = await desktop.ExecuteAsync(request, cancellationToken);
+            ComputerDesktopResult result = await desktop.ExecuteAsync(request with { SessionId = context.Session.SessionId }, cancellationToken);
 
             using MemoryStream stream = new();
             using (Utf8JsonWriter writer = new(stream))
@@ -180,8 +203,32 @@ internal static class ComputerDesktopToolSupport
                 writer.WriteString("coordinate_unit", OperatingSystem.IsMacOS() ? "point" : "pixel");
                 if (result.ScreenshotPng is { Length: >= 24 } png)
                 {
+                    writer.WriteNumber("image_origin_x", request.Action == "zoom" ? request.X : 0);
+                    writer.WriteNumber("image_origin_y", request.Action == "zoom" ? request.Y : 0);
+                    writer.WriteNumber("image_region_width", request.Action == "zoom" ? request.RegionWidth : result.Width);
+                    writer.WriteNumber("image_region_height", request.Action == "zoom" ? request.RegionHeight : result.Height);
                     writer.WriteNumber("image_width", System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)));
                     writer.WriteNumber("image_height", System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20)));
+                }
+                if (result.Elements is not null)
+                {
+                    writer.WriteStartArray("elements");
+                    foreach (ComputerElement element in result.Elements)
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("element_id", element.Id);
+                        writer.WriteString("name", element.Name);
+                        writer.WriteString("role", element.Role);
+                        writer.WriteNumber("x", element.X);
+                        writer.WriteNumber("y", element.Y);
+                        writer.WriteNumber("width", element.Width);
+                        writer.WriteNumber("height", element.Height);
+                        writer.WriteNumber("depth", element.Depth);
+                        writer.WriteBoolean("clickable", element.Clickable);
+                        writer.WriteEndObject();
+                    }
+                    writer.WriteEndArray();
+                    writer.WriteBoolean("tree_bounded", true);
                 }
                 writer.WriteBoolean("image_attached", result.ScreenshotPng is not null);
                 writer.WriteEndObject();
@@ -198,7 +245,7 @@ internal static class ComputerDesktopToolSupport
         {
             return ToolResultFactory.InvalidArguments("invalid_computer_arguments", ex.Message);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or PlatformNotSupportedException)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or PlatformNotSupportedException or JsonException)
         {
             return ToolResultFactory.ExecutionError("computer_failed", ex.Message);
         }

@@ -23,21 +23,42 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
 
         await Task.Delay(TimeSpan.FromSeconds(3), token);
         Window window = await InspectAsync(token);
+        request.AuthorizeApplication?.Invoke(window.Application);
         if (request.Action != "inspect" && window.Id != request.WindowId)
             throw new InvalidOperationException("Foreground window changed. Inspect again before performing an action.");
 
         byte[]? image = null;
+        string originalAction = request.Action;
+        IReadOnlyList<ComputerElement>? elements = null;
+        if (request.Action is "tree" or "element_click")
+        {
+            (int ox, int oy) = Origin(window);
+            elements = await ComputerAccessibility.LinuxAsync(window.Pid, window.Title, ox, oy, window.Width, window.Height, token);
+            await VerifyAsync(window, token);
+            if (Origin(window) != (ox, oy))
+                throw new InvalidOperationException("Window moved during accessibility inspection.");
+            if (request.Action == "element_click")
+            {
+                (int ex, int ey) = ComputerAccessibility.Resolve(elements, request);
+                request = request with { Action = "click", X = ex, Y = ey };
+                elements = null;
+            }
+        }
         switch (request.Action)
         {
             case "inspect":
+            case "tree":
                 break;
             case "screenshot":
-                if ((long)window.Width * window.Height > ComputerPngEncoder.MaxPixels)
+            case "zoom":
+                if ((long)window.Width * window.Height > ComputerImageTransform.MaxSourcePixels)
                     throw new InvalidOperationException("Resize the window before capturing it.");
                 await VerifyAsync(window, token);
                 image = await CaptureAsync(window.Handle, token);
-                if (ComputerImageValidation.ReadPngDimensions(image) != (window.Width, window.Height))
+                if (image.Length < 24 || System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(image.AsSpan(16)) != window.Width ||
+                    System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(image.AsSpan(20)) != window.Height)
                     throw new InvalidOperationException("The screenshot geometry does not match the approved window.");
+                image = ComputerImageTransform.FromPng(image, request, window.Width, window.Height);
                 await VerifyAsync(window, token);
                 break;
             case "drag":
@@ -128,7 +149,7 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
                 throw new ArgumentException("Unsupported computer action.");
         }
         (int x, int y) = Cursor(window);
-        return new ComputerDesktopResult(request.Action, window.Width, window.Height, x, y, window.Id, window.Title, window.Application, image);
+        return new ComputerDesktopResult(originalAction, window.Width, window.Height, x, y, window.Id, window.Title, window.Application, image, Elements: elements);
     }
 
     private static async Task<byte[]> CaptureAsync(string handle, CancellationToken token)
@@ -142,8 +163,8 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
             args.Add("import");
         }
         args.AddRange(["-limit", "memory", "64MiB", "-limit", "map", "64MiB", "-limit", "disk", "0",
-            "-silent", "-window", handle, "png:-"]);
-        return await ComputerProcess.RunAsync(executable, args, ComputerPngEncoder.MaxEncodedBytes, token);
+            "-silent", "-window", handle, "png24:-"]);
+        return await ComputerProcess.RunAsync(executable, args, ComputerImageTransform.MaxSourceBytes, token);
     }
 
     private sealed record Window(string Handle, uint Pid, int Width, int Height, string Title, string Application)
@@ -186,6 +207,20 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
             if (XGetGeometry(display, window, out _, out _, out _, out uint width, out uint height, out _, out _) == 0)
                 throw new InvalidOperationException("Unable to read X11 window geometry.");
             return (checked((int)width), checked((int)height));
+        }
+        finally { XCloseDisplay(display); }
+    }
+
+    private static (int X, int Y) Origin(Window window)
+    {
+        nint display = Open();
+        try
+        {
+            nuint target = uint.Parse(window.Handle, CultureInfo.InvariantCulture);
+            if (XGetGeometry(display, target, out nuint root, out _, out _, out _, out _, out _, out _) == 0 ||
+                XTranslateCoordinates(display, target, root, 0, 0, out int x, out int y, out _) == 0)
+                throw new InvalidOperationException("Cannot verify X11 window origin.");
+            return (x, y);
         }
         finally { XCloseDisplay(display); }
     }
