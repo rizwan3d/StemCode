@@ -45,6 +45,12 @@ public static class StemCodeBuildTools
     /// <summary>Runs a headless browser for page inspection and automation.</summary>
     public const string HeadlessBrowser = "headless_browser";
 
+    /// <summary>Inspects or captures the local desktop with consent.</summary>
+    public const string ComputerScreen = "computer_screen";
+
+    /// <summary>Performs approved local pointer and keyboard actions.</summary>
+    public const string ComputerInput = "computer_input";
+
     /// <summary>Produces and updates structured execution plans.</summary>
     public const string PlanningMode = "planning_mode";
 
@@ -87,6 +93,8 @@ public static class StemCodeBuildTools
         InsertContent,
         FileWrite,
         HeadlessBrowser,
+        ComputerScreen,
+        ComputerInput,
         PlanningMode,
         RepoMemory,
         SearchFiles,

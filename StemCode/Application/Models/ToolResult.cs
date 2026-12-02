@@ -23,6 +23,9 @@ public sealed class ToolResult
         RenderPayload = renderPayload;
     }
 
+    // Active-turn visual feedback is deliberately excluded from persisted tool JSON.
+    internal ConversationAttachment? EphemeralImage { get; init; }
+
     public bool IsSuccess => Status == ToolResultStatus.Success;
 
     public string JsonResult { get; }

@@ -119,6 +119,20 @@ public sealed class SelectionPermissionApprovalPromptTests
         selectionPrompt.LastRequest.Description.Should().NotContain("\u202E");
     }
 
+    [Fact]
+    public async Task DesktopApprovalDefaultsToDenyWithoutTimeoutOrPersistentAllow()
+    {
+        CapturingSelectionPrompt selection = new(PermissionApprovalChoice.DenyOnce);
+        SelectionPermissionApprovalPrompt prompt = new(selection);
+        await prompt.PromptAsync(new PermissionApprovalRequest(
+            "StemCode", new PermissionRequestDescriptor("computer_input", "computer_input",
+                ["computer", "edit"], ["click at 10,20"]), "Approve desktop action"),
+            CancellationToken.None);
+        selection.LastRequest!.AutoSelectAfter.Should().BeNull();
+        selection.LastRequest.Options[selection.LastRequest.DefaultIndex].Value.Should().Be(PermissionApprovalChoice.DenyOnce);
+        selection.LastRequest.Options.Select(option => option.Value).Should().NotContain(PermissionApprovalChoice.AllowForAgent);
+    }
+
     private sealed class CapturingSelectionPrompt : ISelectionPrompt
     {
         private readonly PermissionApprovalChoice _choice;

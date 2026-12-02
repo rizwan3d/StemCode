@@ -395,7 +395,8 @@ internal sealed class RegistryBackedToolInvoker : IToolInvoker
             return true;
         }
 
-        return toolName is AgentToolNames.ApplyPatch or
+        return toolName is AgentToolNames.ComputerInput or
+            AgentToolNames.ApplyPatch or
             AgentToolNames.FileWrite or
             AgentToolNames.InsertContent or
             AgentToolNames.FileDelete or
@@ -727,6 +728,9 @@ internal sealed class RegistryBackedToolInvoker : IToolInvoker
 
     private TimeSpan GetToolTimeout(string toolName)
     {
+        if (toolName == AgentToolNames.ComputerScreen)
+            return TimeSpan.FromSeconds(70);
+
         if (toolName.StartsWith(AgentToolNames.McpToolPrefix, StringComparison.Ordinal) ||
             toolName.StartsWith(AgentToolNames.CustomToolPrefix, StringComparison.Ordinal))
         {

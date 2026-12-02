@@ -18,6 +18,8 @@ internal static class ToolCatalog
         static services => services.AddSingleton<ITool, InsertContentTool>(),
         static services => services.AddSingleton<ITool, DirectoryListTool>(),
         static services => services.AddSingleton<ITool, HeadlessBrowserTool>(),
+        static services => services.AddSingleton<ITool, ComputerScreenTool>(),
+        static services => services.AddSingleton<ITool, ComputerInputTool>(),
         static services => services.AddSingleton<ITool, PlanningModeTool>(),
         static services => services.AddSingleton<ITool, RepoMemoryTool>(),
         static services => services.AddSingleton<ITool, SearchFilesTool>(),

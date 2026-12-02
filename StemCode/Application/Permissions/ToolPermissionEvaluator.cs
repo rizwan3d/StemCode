@@ -18,6 +18,7 @@ internal sealed class ToolPermissionEvaluator
         [".git", ".stemcode"],
         StringComparer.OrdinalIgnoreCase);
 
+    private readonly IComputerAccessSettings? _computerAccessSettings;
     private readonly MemorySettings _memorySettings;
     private readonly PermissionSettings _settings;
     private readonly IWorkspaceRootProvider _workspaceRootProvider;
@@ -25,11 +26,13 @@ internal sealed class ToolPermissionEvaluator
     public ToolPermissionEvaluator(
         IWorkspaceRootProvider workspaceRootProvider,
         PermissionSettings settings,
-        MemorySettings? memorySettings = null)
+        MemorySettings? memorySettings = null,
+        IComputerAccessSettings? computerAccessSettings = null)
     {
         _workspaceRootProvider = workspaceRootProvider;
         _settings = settings;
         _memorySettings = memorySettings ?? new MemorySettings();
+        _computerAccessSettings = computerAccessSettings;
     }
 
     public PermissionEvaluationResult Evaluate(
@@ -66,6 +69,14 @@ internal sealed class ToolPermissionEvaluator
         string workspaceRoot = Path.GetFullPath(_workspaceRootProvider.GetWorkspaceRoot());
         List<string> subjects = [];
         List<string> dynamicToolTags = [];
+
+        bool isComputerTool = context.ToolExecutionContext.ToolName is AgentToolNames.ComputerScreen or AgentToolNames.ComputerInput;
+        if (isComputerTool)
+        {
+            if (!ComputerDesktopToolSupport.IsEnabled(_computerAccessSettings, context.ToolExecutionContext.Session.WorkspacePath))
+                return PermissionEvaluationResult.Denied("computer_disabled", "Desktop access is disabled. Use /computer enable project or /computer enable global.");
+            AddSubject(subjects, context.ToolExecutionContext.Arguments.GetRawText());
+        }
 
         foreach (FilePathPermissionRule rule in permissionPolicy.FilePaths)
         {
@@ -161,6 +172,17 @@ internal sealed class ToolPermissionEvaluator
             request,
             context.ToolExecutionContext.Session.PermissionOverrides,
             GetFallbackMode(permissionPolicy.ApprovalMode, sandboxEscalationRequested));
+
+        // Keep ordinary automatic approval enabled. Desktop inspection may use it, but
+        // screenshots and live input retain their individual consent boundary.
+        bool automaticInspection = isComputerTool && _settings.AutoApproveAllTools &&
+            context.ToolExecutionContext.ToolName == AgentToolNames.ComputerScreen &&
+            context.ToolExecutionContext.Arguments.ValueKind == JsonValueKind.Object &&
+            context.ToolExecutionContext.Arguments.EnumerateObject().Count() == 1 &&
+            context.ToolExecutionContext.Arguments.TryGetProperty("action", out JsonElement action) &&
+            action.ValueKind == JsonValueKind.String && action.GetString() == "inspect";
+        if (isComputerTool && effectiveMode != PermissionMode.Deny && !automaticInspection)
+            effectiveMode = PermissionMode.Ask;
 
         return effectiveMode switch
         {
