@@ -103,7 +103,7 @@ Remove-Item Env:STEMCODE_ENABLE_COMPUTER
 | `computer_input` | `{"action":"key","window_id":"123:456","key":"tab"}` | Press a supported navigation key. |
 | `computer_input` | `{"action":"type","window_id":"123:456","text":"Hello"}` | Type up to 256 characters of plain text. |
 
-The identifier above is only an example; always copy the identifier returned by inspection. Coordinates are relative to the upper-left corner of the window, not the desktop: Windows and Linux report pixels, while macOS reports logical points. Screenshot results include image_width and image_height. On Retina displays convert image coordinates to window coordinates using the reported width/image_width and height/image_height ratios. Cursor coordinates may be outside the window. Navigation keys include enter, escape, tab, backspace, delete, arrows, home, end, page_up, page_down and space. Arbitrary shortcuts, clipboard access, app launching and background recording are not available.
+The identifier above is only an example; always copy the identifier returned by inspection. Coordinates are relative to the upper-left corner of the window, not the desktop: Windows and Linux report pixels, while macOS reports logical points. Screenshot results include image_width and image_height. On Retina displays convert image coordinates to window coordinates using the reported width/image_width and height/image_height ratios. Cursor coordinates may be outside the window. Navigation keys include enter, escape, tab, backspace, delete, arrows, home, end, page_up, page_down and space. Arbitrary shortcuts, app launching and background recording are not available. Approved plain-text clipboard operations and a narrow native background button action are described below.
 
 ## Advanced observation and semantic input
 
@@ -135,6 +135,25 @@ Application rules are local user preferences, stored outside the repository. Use
 
 An application allow never grants screenshot or input approval; project/global enablement and the existing consent prompts still apply. Application names are not cryptographically verified identities or OS sandbox rules. When any application is denied or allowlist mode is active, Wayland portal observation is blocked because the portal does not identify a verified application.
 
+## Background application actions
+
+For Windows, macOS and Linux X11, a native button can be invoked without moving the global pointer or sending keyboard events. The application must be explicitly permitted with `/computer app allow NAME`. Start with a foreground inspection and approve a `computer_screen` tree for that exact window. The next desktop action may be `computer_input` with action `background_press`, window_id, element_id, element_name and element_role from that tree. The user may change focus before approving the press. Each press needs its own approval.
+
+The tree is valid for at most two minutes, belongs to the current session and is consumed by a press or invalidated by another desktop operation. Process start time, window identity, application, title, dimensions, element path, name, role, bounds and enabled state are rechecked. The backend uses UI Automation InvokePattern, macOS AXPress, or the AT-SPI native action interface. Only supported button roles are accepted. Some apps activate themselves or change focus when invoked; minimized windows, unsupported elements, arbitrary background typing and mouse input are not supported. Native Wayland background invocation is unavailable.
+
+## Clipboard integration
+
+| Action | Arguments | Effect |
+| --- | --- | --- |
+| clipboard_read | action only | Read the current plain-text clipboard once |
+| clipboard_write | action, text | Replace the clipboard with up to 4096 plain-text characters |
+
+Use these actions with `computer_input`. Both require individual approval, and the clipboard is never monitored automatically. Only plain text is accepted; file lists, rich text, images and binary contents are unsupported. Approved clipboard reads enter the tool result, may be sent to the configured provider and may be stored in conversation or audit history. Do not approve reads when the clipboard contains credentials, personal data or confidential material. Clipboard writes replace existing contents and do not automatically paste into any application.
+
+Clipboard access is global rather than app-scoped. It is blocked whenever an app deny rule or restrictive allowlist is active, because the clipboard source cannot be reliably attributed to an allowed app.
+
+Windows uses the system clipboard through Windows Forms and system PowerShell; macOS uses pbcopy/pbpaste; Linux X11 requires xclip, and Wayland requires wl-clipboard (wl-copy/wl-paste) and compositor support. Clipboard ownership may depend on the display server or clipboard manager. Helpers are resolved only from fixed system locations; no shell is invoked. Native behavior must be verified on actual desktops.
+
 ## Session reservation
 
 Use `/computer reserve` to hold the per-user desktop action lock for the current session, after enabling computer integration. Other sessions and independent StemCode processes cannot acquire the lock while it is held. Use `/computer release` to release a reservation from the owning process, including after switching sessions. `/computer status` displays local reservation ownership. Closing the process releases its file handle. Reservations do not persist across restarts, prevent other desktop programs from using the computer, or authorize any action automatically.
@@ -163,6 +182,8 @@ The implementation was compared against the public [Claude computer-use tool](ht
 | Application-specific policy and optional allowlist | Implemented; local name-based rules |
 | Screenshot resizing and region zoom | Implemented; portal observation resizing only on Wayland |
 | Accessibility-tree element targeting | Implemented on Windows, macOS and X11; native validation pending |
+| Background native button invocation | Implemented on Windows, macOS and X11; native validation pending |
+| Plain-text clipboard | Implemented on Windows, macOS, X11 and compatible Wayland sessions |
 | Native Wayland pointer and keyboard control | Not implemented; interactive portal observation only |
 | Arbitrary held keys and modifier combinations | Deliberately excluded from this window-scoped input model |
 
@@ -170,4 +191,4 @@ These are implementation statuses, not claims of equivalent native reliability o
 
 ## Validation
 
-Run the existing test suite, including ComputerDesktopToolsTests, ComputerAccessSettingsTests and ComputerPngEncoderTests. For a manual smoke test on each supported platform, open a blank text editor, inspect it, capture it and verify the image is visible to a vision-capable provider. Test scrolling, clicking, dragging and waiting in a harmless local sample application. Check failure-stop behavior and concurrent process exclusion. Switch focus to a different window during the three-second approval delay and confirm that the action fails. Repeat at different display scaling settings and with a window on another monitor. Verify project/global precedence, cancellation, denial and disabled access. Native rendering and input require real interactive desktop sessions on all three platforms. Unit tests do not verify native input delivery, permissions or rendering.
+Run the existing test suite, including ComputerDesktopToolsTests, ComputerAccessSettingsTests and ComputerPngEncoderTests. For a manual smoke test on each supported platform, open a blank text editor, inspect it, capture it and verify the image is visible to a vision-capable provider. Test scrolling, clicking, dragging and waiting in a harmless local sample application. Test a background button in that sample after changing focus and verify stale, unallowed and disabled targets fail. Verify clipboard read/write with non-sensitive Unicode text, line breaks, limits and denial. Check failure-stop behavior and concurrent process exclusion. Switch focus to a different window during the three-second approval delay and confirm that the action fails. Repeat at different display scaling settings and with a window on another monitor. Verify project/global precedence, cancellation, denial and disabled access. Native rendering and input require real interactive desktop sessions on all three platforms. Unit tests do not verify native input delivery, permissions or rendering.

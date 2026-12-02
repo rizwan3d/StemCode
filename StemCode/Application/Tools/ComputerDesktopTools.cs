@@ -45,13 +45,13 @@ internal sealed class ComputerScreenTool(IComputerDesktopService desktop, ICompu
 internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComputerAccessSettings? accessSettings = null) : ITool
 {
     public string Name => AgentToolNames.ComputerInput;
-    public string Description => "Perform one approved action in the exact foreground window identified by computer_screen. Coordinates are relative to its upper-left corner in the reported window units (macOS points or desktop pixels). Supports semantic element clicks, movement, left/right/middle/double/triple click, bounded waits, same-window dragging and scrolling, navigation keys and short plain text. Inspect again after changes. Never type credentials or operate unrelated or sensitive applications.";
+    public string Description => "Perform one approved action in the exact foreground window identified by computer_screen. Coordinates are relative to its upper-left corner in the reported window units (macOS points or desktop pixels). Supports explicit background button invocation for allowed apps, approved plain-text clipboard access, semantic element clicks, movement, left/right/middle/double/triple click, bounded waits, same-window dragging and scrolling, navigation keys and short plain text. Inspect again after changes. Never type credentials or operate unrelated or sensitive applications.";
     public string PermissionRequirements => """
         {"approvalMode":"RequireApproval","toolTags":["computer","edit"]}
         """;
     public string Schema => """
         {"type":"object","properties":{
-          "action":{"type":"string","enum":["move","click","right_click","middle_click","double_click","triple_click","drag","element_click","scroll","key","type","wait"]},
+          "action":{"type":"string","enum":["move","click","right_click","middle_click","double_click","triple_click","drag","element_click","background_press","clipboard_read","clipboard_write","scroll","key","type","wait"]},
           "window_id":{"type":"string","description":"Exact window identifier from computer_screen inspect."},
           "x":{"type":"integer","minimum":0,"maximum":8191},
           "y":{"type":"integer","minimum":0,"maximum":8191},
@@ -64,8 +64,8 @@ internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComput
           "direction":{"type":"string","enum":["up","down","left","right"]},
           "amount":{"type":"integer","minimum":1,"maximum":10},
           "key":{"type":"string","enum":["enter","escape","tab","backspace","delete","left","right","up","down","home","end","page_up","page_down","space"]},
-          "text":{"type":"string","minLength":1,"maxLength":256}
-        },"required":["action","window_id"],"additionalProperties":false}
+          "text":{"type":"string","minLength":1,"maxLength":4096}
+        },"required":["action"],"additionalProperties":false}
         """;
 
     public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
@@ -74,8 +74,17 @@ internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComput
     internal static ComputerDesktopRequest Parse(JsonElement arguments)
     {
         string action = ComputerDesktopToolSupport.ReadString(arguments, "action");
-        string windowId = ComputerDesktopToolSupport.ReadWindowId(arguments);
         int count = arguments.EnumerateObject().Count();
+        if (action == "clipboard_read" && count == 1)
+            return new ComputerDesktopRequest(action);
+        if (action == "clipboard_write" && count == 2)
+        {
+            string text = ComputerDesktopToolSupport.ReadString(arguments, "text");
+            if (text.Length > 4096 || text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
+                throw new ArgumentException("Clipboard accepts at most 4096 plain-text characters.");
+            return new ComputerDesktopRequest(action, Text: text);
+        }
+        string windowId = ComputerDesktopToolSupport.ReadWindowId(arguments);
         switch (action)
         {
             case "move":
@@ -87,6 +96,7 @@ internal sealed class ComputerInputTool(IComputerDesktopService desktop, IComput
                 if (count != 4)
                     throw new ArgumentException("Pointer actions require action, window_id, x and y.");
                 return new ComputerDesktopRequest(action, ReadInt(arguments, "x", 0, 8191), ReadInt(arguments, "y", 0, 8191), WindowId: windowId);
+            case "background_press":
             case "element_click":
                 if (count != 5)
                     throw new ArgumentException("Element click requires action, window_id, element_id, element_name and element_role.");
@@ -229,6 +239,11 @@ internal static class ComputerDesktopToolSupport
                     }
                     writer.WriteEndArray();
                     writer.WriteBoolean("tree_bounded", true);
+                }
+                if (result.ClipboardText is not null)
+                {
+                    writer.WriteString("clipboard_text", result.ClipboardText);
+                    writer.WriteBoolean("untrusted_clipboard_content", true);
                 }
                 writer.WriteBoolean("image_attached", result.ScreenshotPng is not null);
                 writer.WriteEndObject();

@@ -13,6 +13,7 @@ internal sealed class ComputerDesktopService(IComputerSessionControls sessions, 
         : new UnsupportedBackend();
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    private ComputerBackgroundTarget? _background;
 
     public async Task<ComputerDesktopResult> ExecuteAsync(ComputerDesktopRequest request, CancellationToken cancellationToken)
     {
@@ -21,6 +22,30 @@ internal sealed class ComputerDesktopService(IComputerSessionControls sessions, 
         {
             using IDisposable lease = sessions.BeginAction(request.SessionId);
             request = request with { AuthorizeApplication = applications.Authorize };
+            if (request.Action == "background_press")
+            {
+                ComputerBackgroundTarget target = _background ??
+                    throw new InvalidOperationException("Approve a foreground accessibility tree before requesting background control.");
+                // A tree authorizes no future operation by itself; each press requires its own consent.
+                // Consume the snapshot even when a press fails, to avoid blind retries.
+                _background = null;
+                ComputerElement element = target.Resolve(request, DateTimeOffset.UtcNow);
+                applications.AuthorizeBackground(target.Application);
+                return _backend switch
+                {
+                    WindowsComputerDesktopService windows => await windows.PressBackgroundAsync(target, element, applications.AuthorizeBackground, cancellationToken),
+                    MacComputerDesktopService mac => await mac.PressBackgroundAsync(target, element, applications.AuthorizeBackground, cancellationToken),
+                    LinuxComputerDesktopService linux => await linux.PressBackgroundAsync(target, element, applications.AuthorizeBackground, cancellationToken),
+                    _ => throw new PlatformNotSupportedException("Verified background invocation is unavailable on this desktop.")
+                };
+            }
+            // Invalidate on every intervening desktop operation, including a failed tree request.
+            _background = null;
+            if (request.Action is "clipboard_read" or "clipboard_write")
+            {
+                applications.Authorize(null);
+                return await ComputerClipboard.ExecuteAsync(request, cancellationToken);
+            }
             if (request.Action == "wait")
             {
                 if (request.DurationMs is < 100 or > 5000)
@@ -34,7 +59,11 @@ internal sealed class ComputerDesktopService(IComputerSessionControls sessions, 
                     throw new InvalidOperationException("Window identity or dimensions changed during the wait.");
                 return after with { Action = "wait" };
             }
-            return await _backend.ExecuteAsync(request, cancellationToken);
+            ComputerDesktopResult result = await _backend.ExecuteAsync(request, cancellationToken);
+            if (request.Action == "tree" && request.SessionId is not null &&
+                result.Elements is { Count: > 0 } && result.WindowInputSupported)
+                _background = ComputerBackgroundTarget.Create(request.SessionId, result, DateTimeOffset.UtcNow);
+            return result;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {

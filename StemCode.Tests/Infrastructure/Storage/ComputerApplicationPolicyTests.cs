@@ -17,6 +17,8 @@ public sealed class ComputerApplicationPolicyTests
             paths.Setup(p => p.GetConfigurationFilePath()).Returns(Path.Combine(directory.FullName, "agent-profile.json"));
             ComputerApplicationPolicy policy = new(paths.Object);
             policy.Authorize("Editor");
+            Action implicitBackground = () => policy.AuthorizeBackground("Editor");
+            implicitBackground.Should().Throw<InvalidOperationException>();
             policy.Set("Browser", false);
             ComputerApplicationPolicy restored = new(paths.Object);
             Action blocked = () => restored.Authorize("browser");
@@ -26,6 +28,9 @@ public sealed class ComputerApplicationPolicyTests
             restored.Set("Editor", true);
             restored.SetRestricted(true);
             restored.Authorize("editor");
+            restored.AuthorizeBackground("editor");
+            Action backgroundDenied = () => restored.AuthorizeBackground("Browser");
+            backgroundDenied.Should().Throw<InvalidOperationException>();
             Action unlisted = () => restored.Authorize("Calculator");
             unlisted.Should().Throw<InvalidOperationException>();
             restored.SetRestricted(false);

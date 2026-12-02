@@ -31,6 +31,46 @@ internal sealed class WindowsComputerDesktopService : IComputerDesktopService
         }
     }
 
+    internal async Task<ComputerDesktopResult> PressBackgroundAsync(ComputerBackgroundTarget target, ComputerElement element,
+        Action<string> authorize, CancellationToken token)
+    {
+        if (!OperatingSystem.IsWindows() || !Environment.UserInteractive)
+            throw new PlatformNotSupportedException("An interactive Windows desktop is required.");
+        await Gate.WaitAsync(token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            nint previousDpi = SetThreadDpiAwarenessContext(new nint(-4));
+            if (previousDpi == 0) throw new InvalidOperationException("Unable to verify desktop coordinates.");
+            ComputerDesktopResult result;
+            Rect bounds;
+            try
+            {
+                ulong handle = ulong.Parse(target.WindowId.Split(':')[1], CultureInfo.InvariantCulture);
+                nint window = new(unchecked((long)handle));
+                if (window == 0 || IsIconic(window) || !IsWindowVisible(window) || !GetWindowRect(window, out bounds))
+                    throw new InvalidOperationException("Approved window is no longer visible.");
+                GetWindowThreadProcessId(window, out uint pid);
+                using Process process = Process.GetProcessById(checked((int)pid));
+                StringBuilder title = new(512);
+                GetWindowText(window, title, title.Capacity);
+                result = new("background_press", bounds.Right - bounds.Left, bounds.Bottom - bounds.Top,
+                    -1, -1, FormattableString.Invariant($"{pid}:{handle}"), title.ToString(), process.ProcessName);
+                target.Verify(result);
+                authorize(result.Application);
+            }
+            finally { SetThreadDpiAwarenessContext(previousDpi); }
+            token.ThrowIfCancellationRequested();
+            await ComputerAccessibility.InvokeWindowsButtonAsync(target, element, bounds.Left, bounds.Top, token);
+            return result;
+        }
+        finally { Gate.Release(); }
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint window);
+
     private static ComputerDesktopResult ExecuteWindows(ComputerDesktopRequest request, CancellationToken cancellationToken)
     {
         // Keep screenshot pixels and pointer coordinates in the same DPI coordinate space.

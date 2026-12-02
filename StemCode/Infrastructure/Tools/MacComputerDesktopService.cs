@@ -216,6 +216,129 @@ internal sealed class MacComputerDesktopService : IComputerDesktopService
             throw new InvalidOperationException("The requested point is obscured by another window.");
     }
 
+    internal Task<ComputerDesktopResult> PressBackgroundAsync(ComputerBackgroundTarget target, ComputerElement element,
+        Action<string> authorize, CancellationToken token)
+    {
+        if (!OperatingSystem.IsMacOS() || AXIsProcessTrusted() == 0)
+            throw new PlatformNotSupportedException("macOS accessibility permission is required.");
+        token.ThrowIfCancellationRequested();
+        Window[] matches = ListWindows().Where(w => w.Identity == target.WindowId).ToArray();
+        if (matches.Length != 1) throw new InvalidOperationException("Approved window is no longer visible.");
+        Window window = matches[0];
+        ComputerDesktopResult result = new("background_press", (int)window.Bounds.Width, (int)window.Bounds.Height,
+            -1, -1, window.Identity, window.Title, window.Application);
+        target.Verify(result);
+        authorize(window.Application);
+
+        nint app = AXUIElementCreateApplication(window.Pid);
+        nint windows = 0, node = 0;
+        try
+        {
+            if (app == 0) throw new InvalidOperationException("Unable to access the approved application.");
+            AXUIElementSetMessagingTimeout(app, 0.5f);
+            windows = OptionalAttribute(app, "AXWindows");
+            if (windows == 0 || CFGetTypeID(windows) != CFArrayGetTypeID())
+                throw new InvalidOperationException("No accessible application windows.");
+            nint count = CFArrayGetCount(windows);
+            if (count > 128) throw new InvalidOperationException("Too many accessible windows to verify.");
+            for (nint i = 0; i < count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                nint candidate = CFArrayGetValueAtIndex(windows, i);
+                AXUIElementSetMessagingTimeout(candidate, 0.25f);
+                if (ReadStringAttribute(candidate, "AXTitle") != window.Title ||
+                    !MatchesBounds(candidate, window.Bounds.X, window.Bounds.Y, window.Bounds.Width, window.Bounds.Height, 2))
+                    continue;
+                if (node != 0) throw new InvalidOperationException("Ambiguous accessibility window identity.");
+                node = CFRetain(candidate);
+            }
+            if (node == 0) throw new InvalidOperationException("Cannot match the approved window's accessibility root.");
+            string[] parts = element.NativePath!.Split('.');
+            if (parts.Length > 7 || parts[0] != "0") throw new InvalidOperationException("Invalid accessibility path.");
+            foreach (string part in parts.Skip(1))
+            {
+                token.ThrowIfCancellationRequested();
+                VerifyOwner(node, window.Pid);
+                if (!int.TryParse(part, out int index) || index < 0 || index >= 60)
+                    throw new InvalidOperationException("Invalid accessibility path.");
+                nint children = OptionalAttribute(node, "AXChildren");
+                try
+                {
+                    if (children == 0 || CFGetTypeID(children) != CFArrayGetTypeID() || index >= CFArrayGetCount(children))
+                        throw new InvalidOperationException("Accessibility element disappeared.");
+                    nint child = CFRetain(CFArrayGetValueAtIndex(children, index));
+                    Release(node);
+                    node = child;
+                    AXUIElementSetMessagingTimeout(node, 0.25f);
+                }
+                finally { Release(children); }
+            }
+            VerifyOwner(node, window.Pid);
+            string role = ReadStringAttribute(node, "AXRole");
+            string name = ReadStringAttribute(node, "AXTitle");
+            nint position = OptionalAttribute(node, "AXPosition"), size = OptionalAttribute(node, "AXSize");
+            nint enabled = OptionalAttribute(node, "AXEnabled");
+            try
+            {
+                if (role != "AXButton" || position == 0 || size == 0 ||
+                    enabled == 0 || CFGetTypeID(enabled) != CFBooleanGetTypeID() || CFBooleanGetValue(enabled) == 0 ||
+                    AXValueGetValue(position, 1, out Point origin) == 0 || AXValueGetValue(size, 2, out Point extent) == 0 ||
+                    !double.IsFinite(origin.X) || !double.IsFinite(origin.Y) || !double.IsFinite(extent.X) || !double.IsFinite(extent.Y))
+                    throw new InvalidOperationException("Native button is not available.");
+                ComputerElement? current = ComputerAccessibility.Create(element.NativePath!, name, role,
+                    (int)Math.Floor(origin.X - window.Bounds.X), (int)Math.Floor(origin.Y - window.Bounds.Y),
+                    (int)Math.Floor(extent.X), (int)Math.Floor(extent.Y), element.Depth, true,
+                    (int)window.Bounds.Width, (int)window.Bounds.Height);
+                if (current != element) throw new InvalidOperationException("Background element changed.");
+            }
+            finally { Release(enabled); Release(size); Release(position); }
+
+            Window[] currentWindows = ListWindows().Where(w => w.Identity == window.Identity).ToArray();
+            if (currentWindows.Length != 1 || currentWindows[0] != window ||
+                ComputerBackgroundTarget.ProcessStart(target.WindowId) != target.ProcessStartTicks)
+                throw new InvalidOperationException("Window identity changed.");
+            authorize(window.Application);
+            token.ThrowIfCancellationRequested();
+            nint press = Key("AXPress");
+            try
+            {
+                if (AXUIElementPerformAction(node, press) != 0)
+                    throw new InvalidOperationException("Native button action was not accepted.");
+            }
+            finally { Release(press); }
+            return Task.FromResult(result);
+        }
+        finally { Release(node); Release(windows); Release(app); }
+    }
+
+    private static void VerifyOwner(nint node, int pid)
+    {
+        string role = ReadStringAttribute(node, "AXRole");
+        string subrole = ReadStringAttribute(node, "AXSubrole");
+        if (AXUIElementGetPid(node, out int owner) != 0 || owner != pid ||
+            role.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+            role.Contains("secure", StringComparison.OrdinalIgnoreCase) ||
+            subrole.Contains("secure", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Accessibility element owner or role changed.");
+    }
+
+    private static bool MatchesBounds(nint node, double x, double y, double width, double height, double tolerance)
+    {
+        nint position = OptionalAttribute(node, "AXPosition"), size = OptionalAttribute(node, "AXSize");
+        try
+        {
+            return position != 0 && size != 0 &&
+                AXValueGetValue(position, 1, out Point origin) != 0 && AXValueGetValue(size, 2, out Point extent) != 0 &&
+                Math.Abs(origin.X - x) <= tolerance && Math.Abs(origin.Y - y) <= tolerance &&
+                Math.Abs(extent.X - width) <= tolerance && Math.Abs(extent.Y - height) <= tolerance;
+        }
+        finally { Release(size); Release(position); }
+    }
+
+    [DllImport(AX)] private static extern nint AXUIElementCreateApplication(int pid);
+    [DllImport(AX)] private static extern int AXUIElementPerformAction(nint element, nint action);
+    [DllImport(CF)] private static extern nint CFRetain(nint value);
+
     private static IReadOnlyList<ComputerElement> ReadAccessibility(Window window, CancellationToken token)
     {
         nint system = AXUIElementCreateSystemWide();

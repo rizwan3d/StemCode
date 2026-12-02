@@ -43,12 +43,22 @@ internal sealed class ComputerApplicationPolicy(IUserDataPathProvider paths) : I
             if (string.IsNullOrWhiteSpace(application))
             {
                 if (restricted || rules.Values.Any(value => !value))
-                    throw new InvalidOperationException("Application restrictions require a verified application identity; portal observation is unavailable.");
+                    throw new InvalidOperationException("Application restrictions require a verified application identity; unscoped portal or clipboard access is unavailable.");
                 return;
             }
             string name = Normalize(application);
             if (rules.TryGetValue(name, out bool allowed) ? !allowed : restricted)
                 throw new InvalidOperationException("Computer access to this application is blocked by local application policy.");
+        }
+    }
+
+    public void AuthorizeBackground(string application)
+    {
+        lock (Gate)
+        {
+            var (_, rules) = Read();
+            if (!rules.TryGetValue(Normalize(application), out bool allowed) || !allowed)
+                throw new InvalidOperationException("Background actions require an explicit local application allow rule.");
         }
     }
 

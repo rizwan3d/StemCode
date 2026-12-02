@@ -27,7 +27,7 @@ internal sealed class SelectionPermissionApprovalPrompt : IPermissionApprovalPro
                     new SelectionPromptOption<PermissionApprovalChoice>("Allow once", PermissionApprovalChoice.AllowOnce, "Run only this desktop action.")
                 ],
                 PermissionRequestDisplayFormatter.BuildPromptDescription(request) +
-                    "\n\nSwitch back to the intended window within three seconds after approval, or select a safe area in the Wayland capture dialog. Screenshots are sent as images to the configured provider. Do not approve sensitive screens or credentials.",
+                    "\n\nSwitch back to the intended window within three seconds after approval, or select a safe area in the Wayland capture dialog. Screenshots are sent as images to the configured provider. Clipboard reads expose the current plain text to the provider and may be saved in conversation or audit history; writes replace the clipboard. Background presses act on the named button without requiring foreground focus. Do not approve sensitive screens or credentials.",
                 DefaultIndex: 0,
                 AllowCancellation: true,
                 AutoSelectAfter: null), cancellationToken);

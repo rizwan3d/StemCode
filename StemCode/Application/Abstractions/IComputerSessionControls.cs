@@ -14,4 +14,5 @@ internal interface IComputerApplicationPolicy
     void Set(string application, bool? allowed);
     void SetRestricted(bool enabled);
     void Authorize(string? application);
+    void AuthorizeBackground(string application);
 }

@@ -8,7 +8,7 @@ internal static class ComputerProcess
 {
     internal static string FindSystemExecutable(string name)
     {
-        if (name is not ("xdotool" or "import" or "magick" or "python3"))
+        if (name is not ("xdotool" or "import" or "magick" or "python3" or "xclip" or "wl-copy" or "wl-paste"))
             throw new ArgumentException("Unknown desktop helper.");
         foreach (string directory in new[] { "/usr/bin", "/bin", "/run/current-system/sw/bin" })
         {
@@ -32,6 +32,7 @@ internal static class ComputerProcess
             RedirectStandardInput = standardInput is not null, CreateNoWindow = true,
             WorkingDirectory = Path.GetTempPath()
         };
+        if (standardInput is not null) info.StandardInputEncoding = new UTF8Encoding(false);
         foreach (string argument in arguments) info.ArgumentList.Add(argument);
         using Process process = Process.Start(info) ?? throw new InvalidOperationException("Unable to start desktop helper.");
         try

@@ -172,6 +172,29 @@ internal sealed class LinuxComputerDesktopService : IComputerDesktopService
         internal string Id => FormattableString.Invariant($"{Pid}:{Handle}");
     }
 
+    internal async Task<ComputerDesktopResult> PressBackgroundAsync(ComputerBackgroundTarget target, ComputerElement element,
+        Action<string> authorize, CancellationToken token)
+    {
+        if (!OperatingSystem.IsLinux() || !IsLocalX11(Environment.GetEnvironmentVariable("DISPLAY"),
+            Environment.GetEnvironmentVariable("XDG_SESSION_TYPE"), Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+            throw new PlatformNotSupportedException("Verified background actions require a local X11 session.");
+        string handle = target.WindowId.Split(':')[1];
+        string pidText = await ComputerProcess.TextAsync(Xdotool, ["getwindowpid", handle], token);
+        if (!uint.TryParse(pidText, NumberStyles.None, CultureInfo.InvariantCulture, out uint pid) || pid == 0)
+            throw new InvalidOperationException("Window owner changed.");
+        string title = await ComputerProcess.TextAsync(Xdotool, ["getwindowname", handle], token);
+        using Process process = Process.GetProcessById(checked((int)pid));
+        (int width, int height) = Geometry(uint.Parse(handle, CultureInfo.InvariantCulture));
+        Window window = new(handle, pid, width, height, title, process.ProcessName);
+        ComputerDesktopResult result = new("background_press", width, height, -1, -1, window.Id, title, window.Application);
+        target.Verify(result);
+        authorize(window.Application);
+        (int ox, int oy) = Origin(window);
+        token.ThrowIfCancellationRequested();
+        await ComputerAccessibility.InvokeLinuxButtonAsync(target, element, ox, oy, token);
+        return result;
+    }
+
     private static async Task<Window> InspectAsync(CancellationToken token)
     {
         string handle = await ComputerProcess.TextAsync(Xdotool, ["getactivewindow"], token);
