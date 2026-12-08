@@ -1,0 +1,529 @@
+const state = { bootstrap: null, settings: null, conversations: [], active: null, workspace: null, browsePath: null, browseSelection: null, eventSource: null, followOutput: true, attachments: [], showArchived: false, searchTimer: null, folders: [], prompts: [], tags: [], tagFilter: null, collapsedFolders: new Set(JSON.parse(localStorage.getItem("stemcode-collapsed-folders") || "[]")), folderMenuId: null, controlsTags: [], editingPromptId: null, feedbackSequence: null, pickerIndex: -1, recognition: null, speakingSequence: null };
+const PREF_DEFAULTS = { sendKey: "enter", width: "normal", font: "normal", voice: "", notify: false, wrap: false, usage: true };
+const prefs = { ...PREF_DEFAULTS, ...(() => { try { return JSON.parse(localStorage.getItem("stemcode-prefs") || "{}") } catch { return {} } })() };
+const BUSY = ["queued", "running", "waiting-input"];
+const $ = selector => document.querySelector(selector); const $$ = selector => [...document.querySelectorAll(selector)];
+const api = async (path, options = {}) => { const response = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json", ...(options.headers || {}) }, ...options }); if (!response.ok) { let message = `Request failed (${response.status})`; try { message = (await response.json()).error || message } catch { } throw new Error(message) } if (response.status === 204 || response.status === 202) return null; return response.json() };
+const escapeHtml = value => (value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+const highlightCode = (code, language) => {
+  const hljs = window.hljs;
+  if (!hljs) return escapeHtml(code);
+  try {
+    if (language && hljs.getLanguage(language)) return hljs.highlight(code, { language, ignoreIllegals: true }).value;
+    return code.length < 20000 ? hljs.highlightAuto(code).value : escapeHtml(code);
+  } catch { return escapeHtml(code) }
+};
+const markdown = typeof window.markdownit === "function" ? window.markdownit({ html: false, linkify: true, typographer: true }) : null;
+if (markdown) {
+  // Code fences get a header with the language and a copy button (handled by delegation on the transcript).
+  markdown.renderer.rules.fence = (tokens, index) => {
+    const token = tokens[index];
+    const language = (token.info || "").trim().split(/\s+/)[0].toLowerCase();
+    return `<div class="code-block"><div class="code-header"><span>${escapeHtml(language || "text")}</span><button type="button" class="code-copy" title="Copy code">Copy</button></div><pre><code class="hljs${language ? ` language-${escapeHtml(language)}` : ""}">${highlightCode(token.content, language)}</code></pre></div>`;
+  };
+  const defaultLinkOpen = markdown.renderer.rules.link_open || ((tokens, index, options, env, renderer) => renderer.renderToken(tokens, index, options));
+  markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+    tokens[index].attrSet("target", "_blank");
+    tokens[index].attrSet("rel", "noopener noreferrer");
+    return defaultLinkOpen(tokens, index, options, env, renderer);
+  };
+}
+const renderMarkdown = value => markdown ? markdown.render(String(value ?? "")) : escapeHtml(value).replace(/\r?\n/g, "<br>");
+function toast(message) { const el = $("#toast"); el.textContent = message; el.classList.remove("hidden"); clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.add("hidden"), 2600) }
+async function boot() { try { applyTheme(localStorage.getItem("stemcode-theme") || "system"); state.bootstrap = await api("/bootstrap"); state.settings = state.bootstrap.settings; state.conversations = state.bootstrap.conversations; state.folders = state.bootstrap.folders || []; state.prompts = state.bootstrap.prompts || []; state.tags = state.bootstrap.tags || []; applyPrefs(); populateSettings(); renderSidebar(); syncControls(); restoreDraft(); if (!state.settings.onboardingComplete) openSettings(); else if (state.conversations.length) await openConversation(state.conversations[0].id) } catch (error) { toast(error.message) } }
+function populateSettings() { const providers = state.bootstrap.providers; $("#provider-select").innerHTML = providers.map(p => `<option value="${p.value}">${escapeHtml(p.label)}</option>`).join(""); const s = state.settings; $("#provider-select").value = s.provider; $("#base-url-input").value = s.baseUrl || ""; $("#settings-profile").value = s.profile; $("#thinking-select").value = s.thinkingMode; $("#settings-reasoning").value = s.reasoningEffort; $("#show-reasoning").checked = s.showReasoning; $("#telemetry").checked = s.productTelemetry; $("#auto-approve").checked = s.autoApproveTools; $("#custom-instructions").value = s.customInstructions || ""; populatePrefs(); renderPromptLibrary(); $("#profile-select").value = s.profile; $("#reasoning-select").value = s.reasoningEffort; providerChanged() }
+function syncControls() { const s = state.settings; $("#provider-label").textContent = s.onboardingComplete ? `${providerName(s.provider)} · ${s.model}` : "Setup required"; renderModelSelect(); $("#send-button").disabled = !s.onboardingComplete || !state.workspace; $("#workspace-name").textContent = state.workspace ? shortPath(state.workspace) : "Select workspace"; const active = !!state.active; ["#pin-chat", "#archive-chat", "#rename-chat", "#export-chat", "#delete-chat", "#controls-chat"].forEach(id => $(id).disabled = !active); if (!active) closeControls(); document.title = state.active ? `${BUSY.includes(state.active.status) ? "● " : ""}${state.active.title} · StemCode` : "StemCode Web"; $("#pin-chat").classList.toggle("active", !!state.active?.pinned); $("#pin-chat").title = state.active?.pinned ? "Unpin task" : "Pin task"; $("#archive-chat").title = state.active?.archived ? "Restore task" : "Archive task" }
+function availableModels() { return [...new Set([...(state.settings.availableModels || []), state.settings.model].filter(Boolean))].sort((a, b) => a.localeCompare(b)) }
+function renderModelSelect() { const button = $("#model-button"); $("#model-button-label").textContent = state.settings.model || "Choose model"; button.title = state.settings.onboardingComplete ? `${providerName(state.settings.provider)} · ${state.settings.model}` : "Configure a provider first"; button.disabled = !state.settings.onboardingComplete || ["queued", "running"].includes(state.active?.status); if (button.disabled) closeModelPicker(); else if (!$("#model-picker").classList.contains("hidden")) renderModelPicker() }
+function renderModelPicker() { const query = $("#model-search").value.trim().toLowerCase(); const models = availableModels().filter(model => !query || model.toLowerCase().includes(query)); $("#model-picker-provider").textContent = providerName(state.settings.provider); $("#model-list").innerHTML = models.length ? models.map(model => `<button type="button" class="model-option ${model === state.settings.model ? "active" : ""}" role="option" aria-selected="${model === state.settings.model}" data-model="${escapeHtml(model)}"><span class="model-option-check">${model === state.settings.model ? "✓" : ""}</span><span><strong>${escapeHtml(model)}</strong><small>${model === state.settings.model ? "Current model" : escapeHtml(providerName(state.settings.provider))}</small></span></button>`).join("") : '<div class="model-empty">No matching models</div>'; $$('.model-option').forEach(option => option.onclick = () => selectModel(option.dataset.model)) }
+function commandMatches(command, query) { const value = query.replace(/^\//, "").toLowerCase(); return !value || command.commandName.toLowerCase().includes(value) || command.description.toLowerCase().includes(value) }
+function renderCommandPicker() {
+  const query = $("#prompt").value.trim();
+  const value = query.replace(/^\//, "").toLowerCase();
+  const prompts = state.prompts.filter(prompt => !value || prompt.command.includes(value) || prompt.title.toLowerCase().includes(value));
+  const commands = (state.bootstrap?.commands || []).filter(command => commandMatches(command, query));
+  const promptHtml = prompts.map(prompt => `<button type="button" class="command-option prompt-option" data-prompt-id="${prompt.id}"><strong>/${escapeHtml(prompt.command)}</strong><span>${escapeHtml(prompt.title)}</span><small>Saved prompt · ${escapeHtml(prompt.content.replace(/\s+/g, " ").slice(0, 80))}</small></button>`).join("");
+  const commandHtml = commands.map(command => `<button type="button" class="command-option" data-usage="${escapeHtml(command.usage)}"><strong>/${escapeHtml(command.commandName)}</strong><span>${escapeHtml(command.description)}</span><small>${escapeHtml(command.usage)}</small></button>`).join("");
+  $("#command-list").innerHTML = (promptHtml ? `<div class="command-section">Your prompts</div>${promptHtml}` : "") + (commandHtml ? `${promptHtml ? '<div class="command-section">StemCode commands</div>' : ""}${commandHtml}` : "") || '<div class="model-empty">No matching commands or prompts</div>';
+  state.pickerIndex = -1;
+  $$('.command-option').forEach(option => option.onclick = () => chooseCommandOption(option));
+}
+async function chooseCommandOption(option) {
+  const prompt = option.dataset.promptId ? state.prompts.find(item => item.id === option.dataset.promptId) : null;
+  $("#prompt").value = prompt ? await expandPromptTemplate(prompt.content) : option.dataset.usage;
+  resizePrompt(); saveDraft(); closeCommandPicker(); $("#prompt").focus();
+  $("#prompt").setSelectionRange($("#prompt").value.length, $("#prompt").value.length);
+}
+async function expandPromptTemplate(content) {
+  let clipboard = "";
+  if (content.includes("{{clipboard}}")) { try { clipboard = await navigator.clipboard.readText() } catch { toast("Clipboard access was denied") } }
+  return content.replaceAll("{{workspace}}", state.workspace || "").replaceAll("{{date}}", new Date().toLocaleDateString()).replaceAll("{{clipboard}}", clipboard);
+}
+function moveCommandSelection(delta) {
+  const options = $$('.command-option'); if (!options.length) return;
+  state.pickerIndex = (state.pickerIndex + delta + options.length) % options.length;
+  options.forEach((option, index) => option.classList.toggle("focused", index === state.pickerIndex));
+  options[state.pickerIndex].scrollIntoView({ block: "nearest" });
+}
+function openCommandPicker() { renderCommandPicker(); $("#command-picker").classList.remove("hidden") }
+function closeCommandPicker() { $("#command-picker").classList.add("hidden") }
+async function refreshModels() { if (!state.settings.onboardingComplete) return; try { state.settings = await api("/models"); renderModelSelect() } catch (error) { toast(error.message) } }
+async function openModelPicker() { if ($("#model-button").disabled) return; await refreshModels(); $("#model-search").value = ""; renderModelPicker(); const picker = $("#model-picker"); const button = $("#model-button"); const rect = button.getBoundingClientRect(); picker.classList.remove("hidden"); picker.style.right = `${Math.max(12, innerWidth - rect.right)}px`; picker.style.bottom = `${innerHeight - rect.top + 7}px`; button.setAttribute("aria-expanded", "true"); $("#model-search").focus() }
+function closeModelPicker() { $("#model-picker").classList.add("hidden"); $("#model-button").setAttribute("aria-expanded", "false") }
+function toggleModelPicker() { if ($("#model-picker").classList.contains("hidden")) openModelPicker(); else closeModelPicker() }
+async function selectModel(model) { if (!model || model === state.settings.model) { closeModelPicker(); $("#prompt").focus(); return } try { state.settings = await api("/settings/model", { method: "PATCH", body: JSON.stringify({ model }) }); syncControls(); closeModelPicker(); $("#prompt").focus(); toast(`Model changed to ${model}`) } catch (error) { toast(error.message) } }
+function providerName(value) { return state.bootstrap?.providers.find(p => p.value === value)?.label || value }
+function shortPath(path) { if (!path) return "Select workspace"; const parts = path.split(/[\\/]/).filter(Boolean); return parts.at(-1) || path }
+function renderConversationRow(c) {
+  const tags = (c.tags || []).length ? `<span class="row-tags">${c.tags.map(tag => `#${escapeHtml(tag)}`).join(" ")}</span>` : "";
+  return `<div class="conversation-row" draggable="${!state.showArchived}" data-drag-id="${c.id}"><button class="conversation-item ${c.id === state.active?.id ? "active" : ""} ${c.status}" data-id="${c.id}"><span class="status-chip"></span><span><strong>${escapeHtml(c.title)}</strong>${c.snippet ? `<em>${escapeHtml(c.snippet)}</em>` : ""}${tags}</span><small>${relativeTime(c.updatedAt)}</small></button><button class="quick-pin ${c.pinned ? "active" : ""}" data-pin-id="${c.id}" title="${c.pinned ? "Unpin" : "Pin"}" aria-label="${c.pinned ? "Unpin" : "Pin"} ${escapeHtml(c.title)}">⌖</button></div>`;
+}
+function renderSidebar() {
+  const items = state.conversations;
+  const group = (label, values, attrs = "") => values.length ? `<div class="conversation-group" ${attrs}>${label}</div>${values.map(renderConversationRow).join("")}` : "";
+  let html;
+  if (state.showArchived) {
+    html = group("Archived", items);
+  } else {
+    const pinned = items.filter(c => c.pinned);
+    const unpinned = items.filter(c => !c.pinned);
+    const known = new Set(state.folders.map(folder => folder.id));
+    const filtering = !!($("#chat-search").value.trim() || state.tagFilter);
+    const folders = state.folders.map(folder => {
+      const values = unpinned.filter(c => c.folderId === folder.id);
+      if (filtering && !values.length) return "";
+      const collapsed = state.collapsedFolders.has(folder.id);
+      return `<div class="folder ${collapsed ? "collapsed" : ""}" data-drop-folder="${folder.id}"><div class="folder-header"><button type="button" class="folder-toggle" data-folder-toggle="${folder.id}" aria-expanded="${!collapsed}"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span>${escapeHtml(folder.name)}</span><small>${values.length}</small></button><button type="button" class="folder-more" data-folder-menu="${folder.id}" aria-label="Folder actions for ${escapeHtml(folder.name)}">⋯</button></div><div class="folder-items">${values.map(renderConversationRow).join("") || '<div class="folder-empty">Drag tasks here</div>'}</div></div>`;
+    }).join("");
+    const loose = unpinned.filter(c => !c.folderId || !known.has(c.folderId));
+    html = group("Pinned", pinned) + folders + (loose.length || state.folders.length ? `<div class="conversation-group" data-drop-folder="">${state.folders.length || pinned.length ? "Tasks" : "Recent"}</div>${loose.map(renderConversationRow).join("")}` : "");
+  }
+  $("#conversation-list").innerHTML = html || '<div class="conversation-empty">No matching tasks</div>';
+  $$('.conversation-item').forEach(button => button.onclick = () => openConversation(button.dataset.id));
+  $$('[data-pin-id]').forEach(button => button.onclick = event => { event.stopPropagation(); updateConversation(button.dataset.pinId, { pinned: !button.classList.contains("active") }) });
+  $$('[data-folder-toggle]').forEach(button => button.onclick = () => toggleFolder(button.dataset.folderToggle));
+  $$('[data-folder-menu]').forEach(button => button.onclick = event => { event.stopPropagation(); openFolderMenu(button.dataset.folderMenu, button) });
+  $("#archive-view").classList.toggle("active", state.showArchived);
+  $("#archive-view span").textContent = state.showArchived ? "Back to tasks" : "Archived tasks";
+  renderTagFilter();
+}
+function renderTagFilter() {
+  const filter = $("#tag-filter");
+  const tags = state.tags || [];
+  filter.classList.toggle("hidden", !tags.length || state.showArchived);
+  filter.innerHTML = tags.map(tag => `<button type="button" class="tag-chip ${state.tagFilter === tag.name ? "active" : ""}" data-tag="${escapeHtml(tag.name)}">#${escapeHtml(tag.name)} <small>${tag.count}</small></button>`).join("");
+  $$('[data-tag]').forEach(button => button.onclick = () => { state.tagFilter = state.tagFilter === button.dataset.tag ? null : button.dataset.tag; refreshConversations() });
+}
+function toggleFolder(id) {
+  if (state.collapsedFolders.has(id)) state.collapsedFolders.delete(id); else state.collapsedFolders.add(id);
+  localStorage.setItem("stemcode-collapsed-folders", JSON.stringify([...state.collapsedFolders]));
+  renderSidebar();
+}
+async function refreshFolders() { try { state.folders = await api("/folders") } catch (error) { toast(error.message) } }
+async function refreshTags() { try { state.tags = await api("/tags"); if (state.tagFilter && !state.tags.some(tag => tag.name === state.tagFilter)) state.tagFilter = null } catch { } }
+async function createFolderEntry() {
+  const name = window.prompt("Folder name");
+  if (name === null || !name.trim()) return;
+  try { const folder = await api("/folders", { method: "POST", body: JSON.stringify({ name: name.trim() }) }); state.folders.push(folder); state.folders.sort((a, b) => a.name.localeCompare(b.name)); renderSidebar(); toast(`Created ${folder.name}`) } catch (error) { toast(error.message) }
+}
+function openFolderMenu(id, anchor) {
+  state.folderMenuId = id;
+  const menu = $("#folder-menu"); const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.min(rect.left, innerWidth - 200)}px`; menu.style.top = `${rect.bottom + 4}px`;
+  menu.classList.remove("hidden"); menu.querySelector("button").focus();
+}
+async function runFolderAction(action) {
+  const folder = state.folders.find(item => item.id === state.folderMenuId);
+  $("#folder-menu").classList.add("hidden");
+  if (!folder) return;
+  try {
+    if (action === "rename") {
+      const name = window.prompt("Folder name", folder.name);
+      if (name === null || !name.trim()) return;
+      Object.assign(folder, await api(`/folders/${folder.id}`, { method: "PATCH", body: JSON.stringify({ name: name.trim() }) }));
+    } else if (action === "delete") {
+      if (!window.confirm(`Delete the folder “${folder.name}”? Its tasks are kept and moved out of the folder.`)) return;
+      await api(`/folders/${folder.id}`, { method: "DELETE" });
+      state.folders = state.folders.filter(item => item.id !== folder.id);
+      await refreshConversations();
+    }
+    renderSidebar();
+  } catch (error) { toast(error.message) }
+}
+async function moveToFolder(id, folderId) {
+  const conversation = state.conversations.find(item => item.id === id);
+  if (!conversation || (conversation.folderId || "") === folderId) return;
+  if (await updateConversation(id, { folderId })) toast(folderId ? `Moved to ${state.folders.find(folder => folder.id === folderId)?.name}` : "Removed from folder");
+}
+async function refreshConversations() {
+  const query = [$("#chat-search").value.trim(), state.tagFilter ? `tag:${state.tagFilter}` : ""].filter(Boolean).join(" ");
+  try {
+    const [conversations] = await Promise.all([api(`/conversations?query=${encodeURIComponent(query)}&includeArchived=${state.showArchived}`), refreshTags()]);
+    state.conversations = state.showArchived ? conversations.filter(item => item.archived) : conversations;
+    renderSidebar();
+  } catch (error) { toast(error.message) }
+}
+function relativeTime(value) { const minutes = Math.max(0, Math.floor((Date.now() - new Date(value)) / 60000)); if (minutes < 1) return "now"; if (minutes < 60) return `${minutes}m`; const hours = Math.floor(minutes / 60); if (hours < 24) return `${hours}h`; return `${Math.floor(hours / 24)}d` }
+function draftKey() { return `stemcode-draft:${state.active?.id || state.workspace || "new"}` }
+function saveDraft() { const value = $("#prompt").value; if (value) localStorage.setItem(draftKey(), value); else localStorage.removeItem(draftKey()) }
+function restoreDraft() { $("#prompt").value = localStorage.getItem(draftKey()) || ""; resizePrompt() }
+function applyTheme(theme) { const resolved = theme === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : theme; document.documentElement.dataset.theme = resolved; $("#theme-toggle")?.setAttribute("data-mode", theme) }
+function cycleTheme() { const current = localStorage.getItem("stemcode-theme") || "system"; const next = current === "system" ? "light" : current === "light" ? "dark" : "system"; localStorage.setItem("stemcode-theme", next); applyTheme(next); toast(`Theme: ${next}`) }
+async function copyEvent(sequence) { const item = state.active?.events?.find(event => Number(event.sequence) === Number(sequence)); if (!item) return; try { await navigator.clipboard.writeText(item.content || item.result || ""); toast("Copied to clipboard") } catch { toast("Clipboard access was denied") } }
+async function openConversation(id) { try { saveDraft(); state.active = await api(`/conversations/${id}`); state.workspace = state.active.workspace; state.followOutput = true; renderConversation({ forceBottom: true }); renderSidebar(); syncControls(); restoreDraft(); connectEvents(id); $("#sidebar").classList.remove("open") } catch (error) { toast(error.message) } }
+async function updateConversation(id, changes) { try { const updated = await api(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify(changes) }); if (state.active?.id === id) state.active = updated; await refreshConversations(); syncControls(); return updated } catch (error) { toast(error.message); return null } }
+async function renameConversation() { if (!state.active) return; const title = window.prompt("Task title", state.active.title); if (title === null || !title.trim()) return; if (await updateConversation(state.active.id, { title: title.trim() })) toast("Task renamed") }
+async function togglePin() { if (!state.active) return; const pinned = !state.active.pinned; if (await updateConversation(state.active.id, { pinned })) toast(pinned ? "Task pinned" : "Task unpinned") }
+async function toggleArchive() { if (!state.active) return; const archived = !state.active.archived; const id = state.active.id; if (!await updateConversation(id, { archived })) return; if (archived && !state.showArchived) { state.eventSource?.close(); state.active = null; renderConversation(); syncControls() } toast(archived ? "Task archived" : "Task restored") }
+function exportConversation(format = "json") { if (!state.active) return; $("#chat-menu").classList.add("hidden"); const link = document.createElement("a"); link.href = `/api/conversations/${state.active.id}/export?format=${encodeURIComponent(format)}`; link.download = ""; document.body.appendChild(link); link.click(); link.remove() }
+async function deleteConversation() { if (!state.active || !window.confirm(`Delete “${state.active.title}”? This cannot be undone.`)) return; const id = state.active.id; try { await api(`/conversations/${id}`, { method: "DELETE" }); state.eventSource?.close(); state.conversations = state.conversations.filter(item => item.id !== id); state.active = null; renderConversation(); renderSidebar(); syncControls(); toast("Task deleted") } catch (error) { toast(error.message) } }
+function isTranscriptNearBottom() { const transcript = $("#transcript"); return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 72 }
+function updateJumpToLatest() { const button = $("#jump-to-latest"); if (button) button.classList.toggle("hidden", state.followOutput || !state.active) }
+function scrollTranscriptToBottom(force = false) { const transcript = $("#transcript"); if (force) state.followOutput = true; if (state.followOutput) transcript.scrollTop = transcript.scrollHeight; updateJumpToLatest() }
+function connectEvents(id) { state.eventSource?.close(); const source = new EventSource(`/api/conversations/${id}/events`); state.eventSource = source; source.addEventListener("snapshot", event => { if (state.active?.id !== id) return; const previousStatus = state.active.status; state.active = JSON.parse(event.data); notifyStatusChange(previousStatus, state.active.status); const known = state.conversations.find(c => c.id === id); if (known) { Object.assign(known, { status: state.active.status, updatedAt: state.active.updatedAt, pinned: state.active.pinned, archived: state.active.archived, title: state.active.title, folderId: state.active.folderId, tags: state.active.tags }) } renderConversation(); renderSidebar(); syncControls() }); source.addEventListener("assistant-delta", event => { if (state.active?.id !== id) return; const update = JSON.parse(event.data); const item = state.active.events.find(candidate => candidate.sequence === update.sequence); if (!item) return; item.content = update.content; const content = document.querySelector(`[data-sequence="${update.sequence}"] .content`); if (content) { const shouldFollow = state.followOutput || isTranscriptNearBottom(); content.innerHTML = renderMarkdown(update.content); state.followOutput = shouldFollow; requestAnimationFrame(() => scrollTranscriptToBottom()) } }); source.onerror = () => { $("#background-badge").classList.remove("active") }; source.onopen = () => $("#background-badge").classList.add("active") }
+function prettyJson(value) { try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value } }
+function renderConversation({ forceBottom = false } = {}) { if (!state.active) { $("#empty-state").classList.remove("hidden"); $("#transcript").classList.add("hidden"); updateJumpToLatest(); renderModelSelect(); return } $("#empty-state").classList.add("hidden"); const transcript = $("#transcript"); const shouldFollow = forceBottom || state.followOutput || isTranscriptNearBottom(); const previousTop = transcript.scrollTop; const openItems = new Set($$("#transcript details[open][data-disclosure]").map(item => item.dataset.disclosure)); transcript.classList.remove("hidden"); const events = [...(state.active.events || [])].sort((a, b) => Number(a.sequence) - Number(b.sequence)); renderContext.busy = BUSY.includes(state.active.status); renderContext.lastAssistant = events.filter(e => e.type === "message" && e.role === "assistant").at(-1)?.sequence ?? null; renderContext.lastUser = events.filter(e => e.type === "message" && e.role === "user" && e.name !== "command").at(-1)?.sequence ?? null; transcript.innerHTML = events.map(renderEvent).join(""); openItems.forEach(key => { const details = transcript.querySelector(`details[data-disclosure="${key}"]`); if (details) details.open = true }); const busy = ["queued", "running", "waiting-input"].includes(state.active.status); $("#stop-button").classList.toggle("hidden", !busy); $("#send-button").classList.toggle("hidden", busy); $("#queued-note").classList.toggle("hidden", !busy); $("#queued-note").textContent = state.active.status === "waiting-input" ? "StemCode needs your input to continue." : "This task is queued and will keep running if you close this tab."; $("#prompt").placeholder = busy ? "StemCode is working..." : "Message StemCode..."; renderModelSelect(); state.followOutput = shouldFollow; requestAnimationFrame(() => { if (state.followOutput) scrollTranscriptToBottom(); else { transcript.scrollTop = previousTop; updateJumpToLatest() } }) }
+const renderContext = { lastAssistant: null, lastUser: null, busy: false };
+function messageActions(event, role, sequence) {
+  const buttons = [`<button type="button" data-copy-sequence="${sequence}" title="Copy message">Copy</button>`];
+  if (role === "user") {
+    buttons.push(`<button type="button" data-edit-sequence="${sequence}" title="Edit and resend this prompt">Edit</button>`);
+  } else if (event.name !== "command-result") {
+    const speaking = state.speakingSequence === sequence;
+    buttons.push(`<button type="button" data-speak-sequence="${sequence}" title="${speaking ? "Stop reading" : "Read aloud"}">${speaking ? "Stop" : "Read aloud"}</button>`);
+    buttons.push(`<button type="button" class="rate ${event.rating === 1 ? "active" : ""}" data-rate-sequence="${sequence}" data-rating="1" title="Good response" aria-pressed="${event.rating === 1}">&#128077;</button>`);
+    buttons.push(`<button type="button" class="rate ${event.rating === -1 ? "active" : ""}" data-rate-sequence="${sequence}" data-rating="-1" title="${event.feedback ? `Bad response: ${escapeHtml(event.feedback)}` : "Bad response"}" aria-pressed="${event.rating === -1}">&#128078;</button>`);
+    if (sequence === renderContext.lastAssistant && renderContext.lastUser !== null && !renderContext.busy) buttons.push(`<button type="button" data-retry="true" title="Send the last prompt again">Retry</button>`);
+  }
+  const time = event.createdAt ? new Date(event.createdAt) : null;
+  const stamp = time ? `<time datetime="${escapeHtml(event.createdAt)}" title="${escapeHtml(time.toLocaleString())}">${time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>` : "";
+  return `<div class="message-actions">${buttons.join("")}${stamp}</div>`;
+}
+function renderMetrics(event, sequence) {
+  let data; try { data = JSON.parse(event.content || "{}") } catch { return "" }
+  const compact = value => value >= 1000 ? `${(value / 1000).toFixed(value >= 10000 ? 0 : 1)}k` : String(value ?? 0);
+  const parts = [`${((data.elapsedMs || 0) / 1000).toFixed(1)}s`, `~${compact(data.inputTokens)} in`, `~${compact(data.outputTokens)} out`];
+  if (data.cachedInputTokens) parts.push(`${compact(data.cachedInputTokens)} cached`);
+  if (data.toolRounds) parts.push(`${data.toolRounds} tool round${data.toolRounds === 1 ? "" : "s"}`);
+  if (data.retries) parts.push(`${data.retries} retr${data.retries === 1 ? "y" : "ies"}`);
+  return `<div class="usage-row" data-sequence="${sequence}" title="${escapeHtml([data.provider, data.model].filter(Boolean).join(" · "))}">${escapeHtml(parts.join(" · "))}</div>`;
+}
+function renderEvent(event) {
+  const status = escapeHtml(event.status || "complete"); const sequence = Number(event.sequence) || 0;
+  if (event.type === "message") {
+    const role = event.role === "user" ? "user" : "assistant";
+    const content = role === "assistant" ? renderMarkdown(event.content) : escapeHtml(event.content);
+    let attachments = "";
+    if (role === "user" && event.data) { try { attachments = JSON.parse(event.data).map(item => `<span class="message-attachment">&#128206; ${escapeHtml(item.name)}</span>`).join("") } catch { } }
+    return `<article class="message ${role} ${status}" data-sequence="${sequence}">${role === "assistant" ? '<div class="message-label">StemCode</div>' : ""}<div class="${role === "user" ? "bubble" : "content markdown-body"}">${content}${attachments ? `<div class="message-attachments">${attachments}</div>` : ""}</div>${messageActions(event, role, sequence)}</article>`;
+  }
+  if (event.type === "metrics") return renderMetrics(event, sequence);
+  if (event.type === "tool") return renderToolEvent(event, sequence, status);
+  if (event.type === "tool-result") return renderLegacyToolResult(event, sequence, status);
+  if (event.type === "interaction") return renderInteraction(event, sequence, status);
+  if (event.type === "reasoning") return `<article class="reasoning-card" data-sequence="${sequence}"><details data-disclosure="reasoning-${sequence}"><summary><span class="thinking-icon">&#10022;</span><span>Thinking</span><span class="disclosure-chevron">&rsaquo;</span></summary><div class="reasoning-content markdown-body">${renderMarkdown(event.content)}</div></details></article>`;
+  if (event.type === "plan") return `<article class="activity-card plan-card ${status}" data-sequence="${sequence}"><details data-disclosure="plan-${sequence}"><summary class="activity-title"><span class="activity-status"></span><span>Execution plan</span><span class="disclosure-chevron">&rsaquo;</span></summary><pre>${escapeHtml(prettyJson(event.content))}</pre></details></article>`;
+  return `<div class="status-row ${status}" data-sequence="${sequence}">${escapeHtml(event.content)}</div>`;
+}
+function lastEvent(predicate) { return [...(state.active?.events || [])].sort((a, b) => Number(b.sequence) - Number(a.sequence)).find(predicate) }
+function editPrompt(sequence) {
+  const item = sequence == null ? lastEvent(e => e.type === "message" && e.role === "user") : state.active?.events?.find(e => Number(e.sequence) === Number(sequence));
+  if (!item) return;
+  $("#prompt").value = item.content; resizePrompt(); saveDraft(); $("#prompt").focus();
+  $("#prompt").setSelectionRange(item.content.length, item.content.length);
+  toast("Edit the prompt, then send it as a new turn");
+}
+async function retryLast() {
+  if (!state.active) return;
+  try { state.followOutput = true; await api(`/conversations/${state.active.id}/retry`, { method: "POST" }); state.active.status = "queued"; renderConversation(); renderSidebar() } catch (error) { toast(error.message) }
+}
+async function rateEvent(sequence, rating, feedback = undefined) {
+  if (!state.active) return;
+  const item = state.active.events.find(e => Number(e.sequence) === Number(sequence));
+  if (!item) return;
+  const next = item.rating === rating && feedback === undefined ? null : rating;
+  try {
+    const updated = await api(`/conversations/${state.active.id}/events/${sequence}`, { method: "PATCH", body: JSON.stringify({ rating: next, feedback: feedback === undefined ? (next === item.rating ? item.feedback : null) : feedback }) });
+    Object.assign(item, updated); renderConversation();
+    if (next === -1 && feedback === undefined) openFeedback(sequence);
+  } catch (error) { toast(error.message) }
+}
+const FEEDBACK_REASONS = ["Did not follow instructions", "Wrong or broken code", "Ran the wrong command", "Too slow or verbose", "Missed context", "Other"];
+function openFeedback(sequence) {
+  state.feedbackSequence = sequence;
+  $("#feedback-reasons").innerHTML = FEEDBACK_REASONS.map(reason => `<button type="button" class="tag-chip" data-reason="${escapeHtml(reason)}">${escapeHtml(reason)}</button>`).join("");
+  $$('[data-reason]').forEach(button => button.onclick = () => button.classList.toggle("active"));
+  $("#feedback-text").value = "";
+  $("#feedback-modal").classList.remove("hidden"); $("#feedback-text").focus();
+}
+function closeFeedback() { $("#feedback-modal").classList.add("hidden"); state.feedbackSequence = null }
+async function submitFeedback(event) {
+  event.preventDefault();
+  const sequence = state.feedbackSequence; closeFeedback();
+  const reasons = $$('[data-reason].active').map(button => button.dataset.reason);
+  const text = [reasons.join("; "), $("#feedback-text").value.trim()].filter(Boolean).join(" — ");
+  if (sequence != null && text) { await rateEvent(sequence, -1, text); toast("Feedback saved") }
+}
+function speakEvent(sequence) {
+  if (!("speechSynthesis" in window)) { toast("Read aloud is not supported in this browser"); return }
+  const wasSpeaking = state.speakingSequence === Number(sequence);
+  speechSynthesis.cancel(); state.speakingSequence = null;
+  if (!wasSpeaking) {
+    const element = document.querySelector(`[data-sequence="${sequence}"] .content`);
+    if (!element) return;
+    const clone = element.cloneNode(true); clone.querySelectorAll(".code-block").forEach(block => block.replaceWith(" Code block omitted. "));
+    const utterance = new SpeechSynthesisUtterance(clone.textContent.replace(/\s+/g, " ").trim());
+    const voice = speechSynthesis.getVoices().find(item => item.voiceURI === prefs.voice); if (voice) utterance.voice = voice;
+    utterance.onend = utterance.onerror = () => { if (state.speakingSequence === Number(sequence)) { state.speakingSequence = null; renderConversation() } };
+    state.speakingSequence = Number(sequence); speechSynthesis.speak(utterance);
+  }
+  renderConversation();
+}
+async function copyText(text, message = "Copied to clipboard") { try { await navigator.clipboard.writeText(text); toast(message) } catch { toast("Clipboard access was denied") } }
+function copyLastResponse() { const item = lastEvent(e => e.type === "message" && e.role === "assistant"); if (item) copyText(item.content, "Copied last response"); else toast("No response to copy") }
+function copyLastCodeBlock() { const blocks = $$("#transcript .message.assistant .code-block code"); if (blocks.length) copyText(blocks.at(-1).textContent, "Copied last code block"); else toast("No code block to copy") }
+function notifyStatusChange(previous, current) {
+  if (!prefs.notify || !document.hidden || !("Notification" in window) || Notification.permission !== "granted" || previous === current || !state.active) return;
+  const title = state.active.title;
+  if (current === "waiting-input") new Notification("StemCode needs your input", { body: title, icon: "/assets/stemcode-logo.png", tag: state.active.id });
+  else if (BUSY.includes(previous) && !BUSY.includes(current)) new Notification(current === "idle" ? "StemCode finished" : `StemCode task ${current}`, { body: title, icon: "/assets/stemcode-logo.png", tag: state.active.id });
+}
+function renderInteraction(event, sequence, status) { let data = {}; try { data = JSON.parse(event.data || "{}") } catch { } const pending = event.status === "pending"; let controls = ""; if (pending && event.name === "selection") { controls = `<div class="interaction-options">${(data.options || []).map(option => `<button type="button" data-interaction="${escapeHtml(data.requestId)}" data-option="${escapeHtml(option.id)}"><strong>${escapeHtml(option.label)}</strong>${option.description ? `<small>${escapeHtml(option.description)}</small>` : ""}</button>`).join("")}</div>` } else if (pending) { controls = `<form class="interaction-text" data-interaction-form="${escapeHtml(data.requestId)}"><input name="value" type="${event.name === "secret" ? "password" : "text"}" value="${escapeHtml(data.defaultValue || "")}" autocomplete="${event.name === "secret" ? "new-password" : "off"}" required><button type="submit">Submit</button></form>` } const cancel = pending && data.allowCancellation ? `<button type="button" class="interaction-cancel" data-interaction="${escapeHtml(data.requestId)}" data-cancel="true">Cancel</button>` : ""; return `<article class="interaction-card ${status}" data-sequence="${sequence}"><div class="interaction-heading"><span>&#10067;</span><div><strong>${escapeHtml(event.content)}</strong>${data.description ? `<p>${escapeHtml(data.description)}</p>` : ""}</div></div>${pending ? controls + cancel : `<div class="interaction-result">${escapeHtml(event.result || "Completed")}</div>`}</article>` }
+function renderToolEvent(event, sequence, status) { const running = ["running", "pending"].includes(event.status); const failed = event.status === "error" || event.status === "failed"; const result = event.result ? `<div class="activity-section"><span>Output</span><pre>${escapeHtml(prettyJson(event.result))}</pre></div>` : running ? '<div class="tool-running">Running&hellip;</div>' : ""; return `<article class="activity-card tool-card ${status}" data-sequence="${sequence}"><details data-disclosure="tool-${sequence}" ${failed ? "open" : ""}><summary class="activity-title"><span class="activity-status"></span><span class="activity-name">${escapeHtml(event.name || "Tool")}</span><span class="activity-state">${running ? "Running" : failed ? "Failed" : "Done"}</span><span class="disclosure-chevron">&rsaquo;</span></summary><div class="activity-section"><span>Input</span><pre>${escapeHtml(prettyJson(event.content))}</pre></div>${result}</details></article>` }
+function renderLegacyToolResult(event, sequence, status) { return `<article class="activity-card tool-card ${status}" data-sequence="${sequence}"><details data-disclosure="tool-result-${sequence}" ${status === "error" ? "open" : ""}><summary class="activity-title"><span class="activity-status"></span><span class="activity-name">${escapeHtml(event.name || "Tool result")}</span><span class="activity-state">${status === "error" ? "Failed" : "Done"}</span><span class="disclosure-chevron">&rsaquo;</span></summary><div class="activity-section"><span>Output</span><pre>${escapeHtml(prettyJson(event.content))}</pre></div></details></article>` }
+async function sendPrompt(content) { if (!content.trim()) return; if (!state.settings.onboardingComplete) { openSettings(); return } if (!state.workspace) { openWorkspace(); return } try { if (!state.active || state.active.workspace !== state.workspace) { const created = await api("/conversations", { method: "POST", body: JSON.stringify({ workspace: state.workspace, title: titleFromPrompt(content) }) }); state.active = created; state.conversations.unshift({ id: created.id, title: created.title, workspace: created.workspace, status: "idle", updatedAt: created.updatedAt, pinned: false, archived: false, folderId: null, tags: [] }); connectEvents(created.id) } const endpoint = content.trim().startsWith("/") ? "commands" : "messages"; const body = endpoint === "commands" ? { command: content.trim() } : { content: content.trim(), attachments: state.attachments.map(({ name, mediaType, contentBase64, textContent }) => ({ name, mediaType, contentBase64, textContent })) }; await api(`/conversations/${state.active.id}/${endpoint}`, { method: "POST", body: JSON.stringify(body) }); $("#prompt").value = ""; localStorage.removeItem(draftKey()); state.attachments = []; renderAttachments(); closeCommandPicker(); resizePrompt(); state.active.status = "queued"; renderConversation(); renderSidebar() } catch (error) { toast(error.message) } }
+function fileToAttachment(file) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error(`Could not read ${file.name}`)); reader.onload = () => { const result = String(reader.result || ""); resolve({ name: file.name, mediaType: file.type || "application/octet-stream", contentBase64: result.slice(result.indexOf(",") + 1) }) }; reader.readAsDataURL(file) }) }
+async function addAttachments(files) { const incoming = [...files]; if (state.attachments.length + incoming.length > 10) { toast("A message can contain at most 10 attachments"); return } const total = [...state.attachments.map(item => item.size || 0), ...incoming.map(file => file.size)].reduce((sum, size) => sum + size, 0); if (total > 20 * 1024 * 1024) { toast("Attachments may not exceed 20 MB"); return } try { const items = await Promise.all(incoming.map(fileToAttachment)); state.attachments.push(...items.map((item, index) => ({ ...item, size: incoming[index].size }))); renderAttachments() } catch (error) { toast(error.message) } }
+function renderAttachments() { const tray = $("#attachment-tray"); tray.classList.toggle("hidden", state.attachments.length === 0); tray.innerHTML = state.attachments.map((item, index) => `<span class="attachment-chip">${item.mediaType.startsWith("image/") ? `<img src="data:${escapeHtml(item.mediaType)};base64,${item.contentBase64}" alt="">` : ""}<span>${item.mediaType.startsWith("image/") ? "" : "&#128206; "}${escapeHtml(item.name)}</span><button type="button" data-remove-attachment="${index}" aria-label="Remove ${escapeHtml(item.name)}">&times;</button></span>`).join(""); $$('[data-remove-attachment]').forEach(button => button.onclick = () => { state.attachments.splice(Number(button.dataset.removeAttachment), 1); renderAttachments() }) }
+async function resolveInteraction(requestId, optionId = null, text = null, cancel = false) { if (!state.active) return; try { await api(`/conversations/${state.active.id}/interactions`, { method: "POST", body: JSON.stringify({ requestId, optionId, text, cancel }) }) } catch (error) { toast(error.message) } }
+function titleFromPrompt(prompt) { return prompt.replace(/^\//, "").trim().split(/\s+/).slice(0, 7).join(" ").slice(0, 64) || "New task" }
+function openWorkspace() { state.browsePath = state.workspace || state.bootstrap.roots[0]?.path; state.browseSelection = state.browsePath; $("#workspace-modal").classList.remove("hidden"); loadDirectory() }
+async function loadDirectory() { try { const listing = await api(`/workspaces?path=${encodeURIComponent(state.browsePath || "")}&showHidden=${$("#show-hidden").checked}`); state.browsePath = listing.path; state.browseSelection = listing.path; $("#directory-path").textContent = listing.path; let html = listing.parent ? `<button class="directory-row" data-path="${escapeHtml(listing.parent)}" data-nav="true"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span>Parent directory</span></button>` : ""; html += listing.entries.map(entry => `<button class="directory-row" data-path="${escapeHtml(entry.path)}"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg><span>${escapeHtml(entry.name)}</span></button>`).join(""); $("#directory-list").innerHTML = html || '<div class="directory-empty">No directories here</div>'; $$('.directory-row').forEach(row => { row.onclick = () => { if (row.dataset.nav) { state.browsePath = row.dataset.path; loadDirectory(); return } $$('.directory-row').forEach(x => x.classList.remove("selected")); row.classList.add("selected"); state.browseSelection = row.dataset.path }; row.ondblclick = () => { state.browsePath = row.dataset.path; loadDirectory() } }) } catch (error) { toast(error.message) } }
+async function createFolder() { const name = window.prompt("New folder name"); if (name === null) return; const folderName = name.trim(); if (!folderName) { toast("Enter a folder name"); return } try { const folder = await api("/workspaces", { method: "POST", body: JSON.stringify({ path: state.browsePath, name: folderName }) }); await loadDirectory(); const row = $$('.directory-row').find(item => item.dataset.path === folder.path); if (row) { $$('.directory-row').forEach(item => item.classList.remove("selected")); row.classList.add("selected"); row.scrollIntoView({ block: "nearest" }); state.browseSelection = folder.path } toast(`Created ${folder.name}`) } catch (error) { toast(error.message) } }
+function chooseWorkspace() { state.workspace = state.browseSelection || state.browsePath; $("#workspace-modal").classList.add("hidden"); syncControls(); if (state.active?.workspace !== state.workspace) { state.active = null; state.eventSource?.close(); renderConversation(); renderSidebar() } }
+function openSettings() { $("#settings-modal").classList.remove("hidden"); populateSettings() }
+function closeSettings() { if (state.settings.onboardingComplete) $("#settings-modal").classList.add("hidden") }
+function providerChanged() { const provider = state.bootstrap.providers.find(p => p.value === $("#provider-select").value); if (provider && !$("#base-url-input").value) $("#base-url-input").placeholder = provider.defaultBaseUrl || "Required for compatible providers" }
+async function saveSettings(event) { event.preventDefault(); const payload = { provider: $("#provider-select").value, model: state.settings.model, apiKey: $("#api-key-input").value || null, baseUrl: $("#base-url-input").value || null, profile: $("#settings-profile").value, thinkingMode: $("#thinking-select").value, reasoningEffort: $("#settings-reasoning").value, autoApproveTools: $("#auto-approve").checked, productTelemetry: $("#telemetry").checked, showReasoning: $("#show-reasoning").checked, customInstructions: $("#custom-instructions").value }; try { state.settings = await api("/settings", { method: "PUT", body: JSON.stringify(payload) }); $("#api-key-input").value = ""; $("#settings-status").textContent = "Saved"; $("#profile-select").value = state.settings.profile; $("#reasoning-select").value = state.settings.reasoningEffort; syncControls(); setTimeout(closeSettings, 350) } catch (error) { $("#settings-status").textContent = error.message } }
+function resizePrompt() { const area = $("#prompt"); area.style.height = "auto"; area.style.height = `${Math.min(area.scrollHeight, 180)}px` }
+const SETTINGS_INTRO = {
+  provider: "Configure provider credentials and connection details.",
+  agent: "Choose the default profile, thinking, and reasoning behavior.",
+  personalization: "Standing instructions the agent follows in every task.",
+  prompts: "Reusable prompts you can insert from the / picker.",
+  interface: "Layout, input, read-aloud, and notification preferences.",
+  permissions: "Control which tool calls run without asking.",
+  about: "How this server runs StemCode jobs."
+};
+
+// ---- Interface preferences (browser-local) ----
+function applyPrefs() {
+  const root = document.documentElement;
+  root.dataset.width = prefs.width; root.dataset.font = prefs.font;
+  root.classList.toggle("wrap-code", !!prefs.wrap); root.classList.toggle("hide-usage", !prefs.usage);
+  $("#prompt").placeholder = BUSY.includes(state.active?.status) ? "StemCode is working..." : "Message StemCode...";
+}
+function populatePrefs() {
+  $("#pref-send-key").value = prefs.sendKey; $("#pref-width").value = prefs.width; $("#pref-font").value = prefs.font;
+  $("#pref-notify").checked = !!prefs.notify; $("#pref-wrap").checked = !!prefs.wrap; $("#pref-usage").checked = !!prefs.usage;
+  populateVoices();
+}
+function populateVoices() {
+  if (!("speechSynthesis" in window)) { $("#pref-voice").disabled = true; return }
+  const voices = speechSynthesis.getVoices();
+  $("#pref-voice").innerHTML = '<option value="">Browser default</option>' + voices.map(voice => `<option value="${escapeHtml(voice.voiceURI)}">${escapeHtml(voice.name)} (${escapeHtml(voice.lang)})</option>`).join("");
+  $("#pref-voice").value = voices.some(voice => voice.voiceURI === prefs.voice) ? prefs.voice : "";
+}
+async function savePref(key, value) {
+  if (key === "notify" && value) {
+    if (!("Notification" in window)) { toast("Notifications are not supported in this browser"); $("#pref-notify").checked = false; return }
+    if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") { toast("Notification permission was not granted"); $("#pref-notify").checked = false; return }
+  }
+  prefs[key] = value;
+  localStorage.setItem("stemcode-prefs", JSON.stringify(prefs));
+  applyPrefs();
+}
+
+// ---- Prompt library ----
+function renderPromptLibrary() {
+  const library = $("#prompt-library");
+  library.innerHTML = state.prompts.length ? state.prompts.map(prompt => `<div class="prompt-entry ${state.editingPromptId === prompt.id ? "editing" : ""}"><div><strong>/${escapeHtml(prompt.command)}</strong><span>${escapeHtml(prompt.title)}</span><small>${escapeHtml(prompt.content.replace(/\s+/g, " ").slice(0, 140))}</small></div><div class="prompt-entry-actions"><button type="button" class="secondary-button" data-prompt-edit="${prompt.id}">Edit</button><button type="button" class="secondary-button danger" data-prompt-delete="${prompt.id}">Delete</button></div></div>`).join("") : '<div class="prompt-empty">No saved prompts yet. Add one below.</div>';
+  $$('[data-prompt-edit]').forEach(button => button.onclick = () => editPromptEntry(button.dataset.promptEdit));
+  $$('[data-prompt-delete]').forEach(button => button.onclick = () => deletePromptEntry(button.dataset.promptDelete));
+}
+function resetPromptEditor() {
+  state.editingPromptId = null;
+  $("#prompt-command").value = ""; $("#prompt-title").value = ""; $("#prompt-content").value = "";
+  $("#prompt-save").textContent = "Add prompt"; $("#prompt-cancel-edit").classList.add("hidden");
+  renderPromptLibrary();
+}
+function editPromptEntry(id) {
+  const prompt = state.prompts.find(item => item.id === id); if (!prompt) return;
+  state.editingPromptId = id;
+  $("#prompt-command").value = prompt.command; $("#prompt-title").value = prompt.title; $("#prompt-content").value = prompt.content;
+  $("#prompt-save").textContent = "Save changes"; $("#prompt-cancel-edit").classList.remove("hidden");
+  renderPromptLibrary(); $("#prompt-content").focus();
+}
+async function savePromptEntry(event) {
+  event.preventDefault();
+  const body = JSON.stringify({ command: $("#prompt-command").value, title: $("#prompt-title").value, content: $("#prompt-content").value });
+  try {
+    const saved = state.editingPromptId
+      ? await api(`/prompts/${state.editingPromptId}`, { method: "PUT", body })
+      : await api("/prompts", { method: "POST", body });
+    state.prompts = [...state.prompts.filter(item => item.id !== saved.id), saved].sort((a, b) => a.command.localeCompare(b.command));
+    toast(`Saved /${saved.command}`); resetPromptEditor();
+  } catch (error) { toast(error.message) }
+}
+async function deletePromptEntry(id) {
+  const prompt = state.prompts.find(item => item.id === id);
+  if (!prompt || !window.confirm(`Delete the prompt /${prompt.command}?`)) return;
+  try { await api(`/prompts/${id}`, { method: "DELETE" }); state.prompts = state.prompts.filter(item => item.id !== id); if (state.editingPromptId === id) resetPromptEditor(); else renderPromptLibrary() } catch (error) { toast(error.message) }
+}
+
+// ---- Chat controls ----
+function openControls() {
+  if (!state.active) return;
+  const active = state.active;
+  $("#controls-subtitle").textContent = active.title;
+  $("#controls-folder").innerHTML = '<option value="">No folder</option>' + state.folders.map(folder => `<option value="${folder.id}">${escapeHtml(folder.name)}</option>`).join("");
+  $("#controls-folder").value = active.folderId || "";
+  state.controlsTags = [...(active.tags || [])]; renderTagChips();
+  $("#tag-suggestions").innerHTML = state.tags.map(tag => `<option value="${escapeHtml(tag.name)}">`).join("");
+  $("#controls-instructions").value = active.instructions || "";
+  $("#controls-status").textContent = "";
+  const metrics = (active.events || []).filter(e => e.type === "metrics").map(e => { try { return JSON.parse(e.content) } catch { return {} } });
+  const sum = key => metrics.reduce((total, item) => total + (item[key] || 0), 0);
+  const stats = [["Workspace", active.workspace], ["Created", new Date(active.createdAt).toLocaleString()], ["Turns", String(metrics.length)], ["Estimated tokens", `${sum("inputTokens").toLocaleString()} in · ${sum("outputTokens").toLocaleString()} out`], ["Agent time", `${(sum("elapsedMs") / 1000).toFixed(1)}s`], ["Session", active.sessionId || "Not started"]];
+  $("#controls-stats").innerHTML = stats.map(([label, value]) => `<div><span>${label}</span><strong title="${escapeHtml(value)}">${escapeHtml(value)}</strong></div>`).join("");
+  $("#controls-panel").classList.remove("hidden");
+}
+function closeControls() { $("#controls-panel")?.classList.add("hidden") }
+function renderTagChips() {
+  $("#tag-chips").innerHTML = state.controlsTags.map((tag, index) => `<span class="tag-chip active">#${escapeHtml(tag)}<button type="button" data-remove-tag="${index}" aria-label="Remove tag ${escapeHtml(tag)}">&times;</button></span>`).join("");
+  $$('[data-remove-tag]').forEach(button => button.onclick = () => { state.controlsTags.splice(Number(button.dataset.removeTag), 1); renderTagChips() });
+}
+function addControlsTag(value) {
+  const tag = value.trim().replace(/^#/, "").split(/\s+/).join("-").toLowerCase();
+  if (!tag) return;
+  if (tag.length > 32) { toast("Tags may not exceed 32 characters"); return }
+  if (!state.controlsTags.includes(tag)) state.controlsTags.push(tag);
+  $("#tag-input").value = ""; renderTagChips();
+}
+async function saveControls(event) {
+  event.preventDefault();
+  if (!state.active) return;
+  if ($("#tag-input").value.trim()) addControlsTag($("#tag-input").value);
+  const updated = await updateConversation(state.active.id, { folderId: $("#controls-folder").value, tags: state.controlsTags, instructions: $("#controls-instructions").value });
+  if (updated) { $("#controls-status").textContent = "Saved"; renderSidebar() }
+}
+
+// ---- Import / clone ----
+async function importConversation(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const imported = await api(`/conversations/import?workspace=${encodeURIComponent(state.workspace || "")}`, { method: "POST", body: text });
+    await refreshConversations(); await openConversation(imported.id); toast(`Imported ${imported.title}`);
+  } catch (error) { toast(error.message) }
+}
+async function cloneConversation() {
+  $("#chat-menu").classList.add("hidden");
+  if (!state.active) return;
+  try { const clone = await api(`/conversations/${state.active.id}/clone`, { method: "POST" }); await refreshConversations(); await openConversation(clone.id); toast("Task cloned. The copy starts a new agent session.") } catch (error) { toast(error.message) }
+}
+function toggleMenu(menu, anchor) {
+  if (!menu.classList.contains("hidden")) { menu.classList.add("hidden"); return }
+  const rect = anchor.getBoundingClientRect();
+  menu.style.top = `${rect.bottom + 6}px`; menu.style.right = `${Math.max(8, innerWidth - rect.right)}px`; menu.style.left = "auto";
+  menu.classList.remove("hidden"); menu.querySelector("button")?.focus();
+}
+
+// ---- Voice input (Web Speech API) ----
+function setupVoiceInput() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) return;
+  $("#voice-button").classList.remove("hidden");
+  $("#voice-button").onclick = () => {
+    if (state.recognition) { state.recognition.stop(); return }
+    const recognition = new Recognition();
+    recognition.lang = navigator.language || "en-US"; recognition.interimResults = true; recognition.continuous = true;
+    const prompt = $("#prompt"); const base = prompt.value ? prompt.value.replace(/\s*$/, " ") : "";
+    recognition.onresult = event => { prompt.value = base + [...event.results].map(result => result[0].transcript).join(""); resizePrompt() };
+    recognition.onerror = event => { if (event.error !== "aborted" && event.error !== "no-speech") toast(`Voice input: ${event.error}`) };
+    recognition.onend = () => { state.recognition = null; $("#voice-button").classList.remove("recording"); $("#voice-button").setAttribute("aria-pressed", "false"); saveDraft() };
+    state.recognition = recognition; recognition.start();
+    $("#voice-button").classList.add("recording"); $("#voice-button").setAttribute("aria-pressed", "true");
+  };
+}
+function shouldSend(event) {
+  if (event.key !== "Enter" || event.isComposing) return false;
+  return prefs.sendKey === "ctrl-enter" ? (event.ctrlKey || event.metaKey) : !event.shiftKey;
+}
+function closeOverlays() {
+  closeCommandPicker(); closeModelPicker(); closeControls(); closeFeedback();
+  ["#chat-menu", "#folder-menu", "#shortcuts-modal"].forEach(id => $(id).classList.add("hidden"));
+}
+function wire() {
+  $("#new-chat").onclick = () => { saveDraft(); state.active = null; state.followOutput = true; state.eventSource?.close(); renderConversation(); renderSidebar(); syncControls(); restoreDraft(); $("#prompt").focus() };
+  $("#transcript").addEventListener("scroll", () => { state.followOutput = isTranscriptNearBottom(); updateJumpToLatest() }, { passive: true });
+  $("#transcript").addEventListener("click", event => { const copy = event.target.closest("[data-copy-sequence]"); if (copy) { copyEvent(copy.dataset.copySequence); return } const codeCopy = event.target.closest(".code-copy"); if (codeCopy) { copyText(codeCopy.closest(".code-block").querySelector("code").textContent, "Code copied"); return } const edit = event.target.closest("[data-edit-sequence]"); if (edit) { editPrompt(edit.dataset.editSequence); return } const speak = event.target.closest("[data-speak-sequence]"); if (speak) { speakEvent(speak.dataset.speakSequence); return } const rate = event.target.closest("[data-rate-sequence]"); if (rate) { rateEvent(rate.dataset.rateSequence, Number(rate.dataset.rating)); return } if (event.target.closest("[data-retry]")) { retryLast(); return } const button = event.target.closest("[data-interaction]"); if (button) resolveInteraction(button.dataset.interaction, button.dataset.option || null, null, button.dataset.cancel === "true") });
+  $("#transcript").addEventListener("submit", event => { const form = event.target.closest("[data-interaction-form]"); if (!form) return; event.preventDefault(); resolveInteraction(form.dataset.interactionForm, null, new FormData(form).get("value")) });
+  $("#jump-to-latest").onclick = () => scrollTranscriptToBottom(true);
+  $("#pin-chat").onclick = togglePin; $("#archive-chat").onclick = toggleArchive; $("#rename-chat").onclick = renameConversation; $("#export-chat").onclick = event => toggleMenu($("#chat-menu"), event.currentTarget); $("#delete-chat").onclick = deleteConversation; $("#theme-toggle").onclick = cycleTheme;
+  $("#workspace-button").onclick = openWorkspace; $("#workspace-close").onclick = $("#workspace-cancel").onclick = () => $("#workspace-modal").classList.add("hidden"); $("#workspace-open").onclick = chooseWorkspace; $("#workspace-new-folder").onclick = createFolder; $("#show-hidden").onchange = loadDirectory;
+  $("#settings-button").onclick = $("#top-settings").onclick = openSettings; $("#settings-close").onclick = $("#settings-cancel").onclick = closeSettings; $("#settings-form").onsubmit = saveSettings; $("#provider-select").onchange = providerChanged;
+  $$('.settings-nav>button').forEach(button => button.onclick = () => { $$('.settings-nav>button').forEach(x => x.classList.toggle("active", x === button)); $$('.settings-section').forEach(x => x.classList.toggle("hidden", x.dataset.pane !== button.dataset.section)); $("#settings-title").textContent = button.textContent; $("#settings-intro").textContent = SETTINGS_INTRO[button.dataset.section] || ""; $(".settings-footer").classList.toggle("hidden", ["prompts", "interface"].includes(button.dataset.section)) });
+  $("#composer-form").onsubmit = event => { event.preventDefault(); state.followOutput = true; sendPrompt($("#prompt").value) }; $("#prompt").oninput = () => { resizePrompt(); saveDraft(); if ($("#prompt").value.trimStart().startsWith("/")) openCommandPicker(); else closeCommandPicker() }; $("#prompt").onkeydown = event => {
+    const pickerOpen = !$("#command-picker").classList.contains("hidden");
+    if (event.key === "Escape") { closeCommandPicker(); return }
+    if (pickerOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) { event.preventDefault(); moveCommandSelection(event.key === "ArrowDown" ? 1 : -1); return }
+    if (pickerOpen && (event.key === "Tab" || (event.key === "Enter" && state.pickerIndex >= 0))) { const options = $$('.command-option'); const option = options[Math.max(0, state.pickerIndex)]; if (option) { event.preventDefault(); chooseCommandOption(option); return } }
+    if (event.key === "ArrowUp" && !event.target.value && state.active) { event.preventDefault(); editPrompt(); return }
+    if (shouldSend(event)) { event.preventDefault(); state.followOutput = true; sendPrompt(event.target.value) }
+  };
+  $("#prompt").addEventListener("paste", event => { const files = [...(event.clipboardData?.files || [])]; if (!files.length) return; if (!event.clipboardData.getData("text")) event.preventDefault(); addAttachments(files) });
+  $("#slash-button").onclick = () => { $("#prompt").value = "/"; $("#prompt").focus(); openCommandPicker() }; $("#attachment-button").onclick = () => $("#attachment-input").click(); $("#attachment-input").onchange = event => { addAttachments(event.target.files); event.target.value = "" }; $("#stop-button").onclick = async () => { try { await api(`/conversations/${state.active.id}/stop`, { method: "POST" }) } catch (error) { toast(error.message) } };
+  $("#profile-select").onchange = () => { $("#settings-profile").value = $("#profile-select").value; openSettings(); $$('[data-section="agent"]')[0].click() }; $("#reasoning-select").onchange = () => { $("#settings-reasoning").value = $("#reasoning-select").value; openSettings(); $$('[data-section="agent"]')[0].click() };
+  $("#model-button").onclick = toggleModelPicker; $("#model-picker-close").onclick = closeModelPicker; $("#model-search").oninput = renderModelPicker; $("#model-settings-link").onclick = () => { closeModelPicker(); openSettings() };
+  $("#model-picker").onkeydown = event => { const items = $$('.model-option'); const index = items.indexOf(document.activeElement); if (["ArrowDown", "ArrowUp"].includes(event.key) && items.length) { event.preventDefault(); const start = index < 0 ? (event.key === "ArrowDown" ? -1 : 0) : index; items[(start + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus() } else if (event.key === "Escape") { closeModelPicker(); $("#model-button").focus() } };
+  document.addEventListener("mousedown", event => { if (!$("#model-picker").classList.contains("hidden") && !$("#model-picker").contains(event.target) && !$("#model-button").contains(event.target)) closeModelPicker(); if (!$("#command-picker").classList.contains("hidden") && !$("#command-picker").contains(event.target) && !$("#slash-button").contains(event.target) && event.target !== $("#prompt")) closeCommandPicker() });
+  $("#chat-search").oninput = () => { clearTimeout(state.searchTimer); state.searchTimer = setTimeout(refreshConversations, 180) }; $("#archive-view").onclick = () => { state.showArchived = !state.showArchived; refreshConversations() }; $("#mobile-menu").onclick = () => $("#sidebar").classList.toggle("open"); $("#sidebar-toggle").onclick = () => { if (innerWidth < 801) $("#sidebar").classList.toggle("open") };
+  $$('.suggestions button').forEach(button => button.onclick = () => { state.followOutput = true; sendPrompt(button.dataset.prompt) });
+  const composer = $("#composer-form"); ["dragenter", "dragover"].forEach(name => composer.addEventListener(name, event => { event.preventDefault(); composer.classList.add("dragging") })); ["dragleave", "drop"].forEach(name => composer.addEventListener(name, event => { event.preventDefault(); composer.classList.remove("dragging") })); composer.addEventListener("drop", event => addAttachments(event.dataTransfer.files));
+  document.addEventListener("keydown", event => {
+    const mod = event.ctrlKey || event.metaKey; const key = event.key.toLowerCase();
+    if (event.key === "Escape" && event.shiftKey) { event.preventDefault(); closeOverlays(); $("#prompt").focus(); return }
+    if (event.key === "Escape") { ["#chat-menu", "#folder-menu", "#shortcuts-modal"].forEach(id => $(id).classList.add("hidden")); if (!$("#feedback-modal").classList.contains("hidden")) closeFeedback(); else if (!$("#controls-panel").classList.contains("hidden")) closeControls(); return }
+    if (!mod) return;
+    if (key === "k" && !event.shiftKey) { event.preventDefault(); $("#chat-search").focus(); $("#chat-search").select(); return }
+    if (key === "/") { event.preventDefault(); $("#shortcuts-modal").classList.toggle("hidden"); return }
+    if (!event.shiftKey) return;
+    const actions = { o: () => $("#new-chat").click(), s: () => innerWidth < 801 ? $("#sidebar").classList.toggle("open") : $(".shell").classList.toggle("sidebar-collapsed"), c: copyLastResponse, ";": copyLastCodeBlock, ":": copyLastCodeBlock, r: retryLast, e: () => $("#controls-panel").classList.contains("hidden") ? openControls() : closeControls(), backspace: deleteConversation };
+    if (actions[key]) { event.preventDefault(); actions[key]() }
+  });
+  // Folders, tags, menus, import/clone
+  $("#new-folder").onclick = createFolderEntry;
+  $("#import-chat").onclick = () => $("#import-input").click(); $("#import-input").onchange = event => { importConversation(event.target.files[0]); event.target.value = "" };
+  $$('[data-export]').forEach(button => button.onclick = () => exportConversation(button.dataset.export)); $("#clone-chat").onclick = cloneConversation;
+  $$('[data-folder-action]').forEach(button => button.onclick = () => runFolderAction(button.dataset.folderAction));
+  document.addEventListener("click", event => { if (!event.target.closest("#chat-menu, #export-chat")) $("#chat-menu").classList.add("hidden"); if (!event.target.closest("#folder-menu, [data-folder-menu]")) $("#folder-menu").classList.add("hidden") });
+  const list = $("#conversation-list");
+  list.addEventListener("dragstart", event => { const row = event.target.closest("[data-drag-id]"); if (!row) return; event.dataTransfer.setData("application/x-stemcode-task", row.dataset.dragId); event.dataTransfer.effectAllowed = "move"; row.classList.add("dragging") });
+  list.addEventListener("dragend", () => $$(".dragging, .drop-target").forEach(item => item.classList.remove("dragging", "drop-target")));
+  list.addEventListener("dragover", event => { const target = event.target.closest("[data-drop-folder]"); if (!target || !event.dataTransfer.types.includes("application/x-stemcode-task")) return; event.preventDefault(); $$(".drop-target").forEach(item => item !== target && item.classList.remove("drop-target")); target.classList.add("drop-target") });
+  list.addEventListener("drop", event => { const target = event.target.closest("[data-drop-folder]"); const id = event.dataTransfer.getData("application/x-stemcode-task"); $$(".drop-target").forEach(item => item.classList.remove("drop-target")); if (!target || !id) return; event.preventDefault(); moveToFolder(id, target.dataset.dropFolder) });
+  // Chat controls
+  $("#controls-chat").onclick = () => $("#controls-panel").classList.contains("hidden") ? openControls() : closeControls(); $("#controls-close").onclick = closeControls; $("#controls-form").onsubmit = saveControls;
+  $("#tag-input").onkeydown = event => { if (event.key === "Enter" || event.key === ",") { event.preventDefault(); addControlsTag(event.target.value) } else if (event.key === "Backspace" && !event.target.value && state.controlsTags.length) { state.controlsTags.pop(); renderTagChips() } };
+  // Feedback & shortcuts
+  $("#feedback-form").onsubmit = submitFeedback; $("#feedback-close").onclick = $("#feedback-skip").onclick = closeFeedback;
+  $("#open-shortcuts").onclick = () => $("#shortcuts-modal").classList.remove("hidden"); $("#shortcuts-close").onclick = () => $("#shortcuts-modal").classList.add("hidden");
+  // Prompt library & interface prefs
+  $("#prompt-form").onsubmit = savePromptEntry; $("#prompt-cancel-edit").onclick = resetPromptEditor;
+  $("#pref-send-key").onchange = event => savePref("sendKey", event.target.value); $("#pref-width").onchange = event => savePref("width", event.target.value); $("#pref-font").onchange = event => savePref("font", event.target.value); $("#pref-voice").onchange = event => savePref("voice", event.target.value);
+  $("#pref-notify").onchange = event => savePref("notify", event.target.checked); $("#pref-wrap").onchange = event => savePref("wrap", event.target.checked); $("#pref-usage").onchange = event => savePref("usage", event.target.checked);
+  if ("speechSynthesis" in window) speechSynthesis.onvoiceschanged = populateVoices;
+  setupVoiceInput();
+}
+wire(); boot();

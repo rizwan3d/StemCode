@@ -1,6 +1,8 @@
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Moq;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
@@ -61,6 +63,47 @@ public sealed class StemCodeClientBuilderTests
         StemCodeClient client = builder.Build();
 
         client.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void WithWorkspace_Should_CreateSessionsInConfiguredWorkspace()
+    {
+        string workspace = Path.Combine(
+            Path.GetTempPath(),
+            "stemcode-sdk-workspace-tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(workspace);
+        try
+        {
+            StemCodeClientBuilder builder = StemCodeClient.CreateBuilder()
+                .UseOllama()
+                .WithWorkspace(workspace);
+
+            InspectSdkHostServices(builder, serviceProvider =>
+            {
+                IAgentProfileResolver profiles = serviceProvider.GetRequiredService<IAgentProfileResolver>();
+                IReplSectionService sections = serviceProvider.GetRequiredService<IReplSectionService>();
+
+                ReplSessionContext session = sections.CreateNewAsync(
+                        "StemCode",
+                        new AgentProviderProfile(ProviderKind.Ollama, null),
+                        "test-model",
+                        ["test-model"],
+                        profiles.Resolve("sdk"),
+                        null,
+                        null,
+                        null,
+                        CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+
+                session.WorkspacePath.Should().Be(Path.GetFullPath(workspace));
+            });
+        }
+        finally
+        {
+            Directory.Delete(workspace, recursive: true);
+        }
     }
 
     [Fact]
@@ -392,6 +435,36 @@ public sealed class StemCodeClientBuilderTests
 
             using ServiceProvider serviceProvider = services.BuildServiceProvider();
             inspect(serviceProvider);
+        }
+        finally
+        {
+            client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    private static void InspectSdkHostServices(
+        StemCodeClientBuilder builder,
+        Action<IServiceProvider> inspect)
+    {
+        StemCodeClient client = builder.Build();
+        try
+        {
+            StemCodeBackend backend = GetPrivateField<StemCodeBackend>(client, "_backend");
+            Action<IServiceCollection> configureServices =
+                GetPrivateField<Action<IServiceCollection>>(backend, "_configureServices");
+
+            HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
+            StemCode.Application.DependencyInjection.ServiceCollectionExtensions.AddApplication(hostBuilder.Services);
+            StemCode.Infrastructure.DependencyInjection.ServiceCollectionExtensions.AddInfrastructure(
+                hostBuilder.Services,
+                hostBuilder.Configuration);
+            configureServices(hostBuilder.Services);
+            hostBuilder.Services.AddSingleton(Mock.Of<IApiKeySecretStore>());
+            hostBuilder.Services.AddSingleton(Mock.Of<IConversationProviderClient>());
+            hostBuilder.Services.AddSingleton(Mock.Of<IConversationResponseMapper>());
+
+            using IHost host = hostBuilder.Build();
+            inspect(host.Services);
         }
         finally
         {

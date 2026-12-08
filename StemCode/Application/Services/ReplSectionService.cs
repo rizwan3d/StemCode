@@ -13,6 +13,7 @@ internal sealed class ReplSectionService : IReplSectionService
     private readonly IConversationSectionStore _sectionStore;
     private readonly ISessionStore _sessionStore;
     private readonly IAgentProfileResolver _profileResolver;
+    private readonly IWorkspaceRootProvider _workspaceRootProvider;
     private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _sectionLocks = new(StringComparer.Ordinal);
 
@@ -23,6 +24,7 @@ internal sealed class ReplSectionService : IReplSectionService
         IConversationProviderClient providerClient,
         IConversationResponseMapper responseMapper,
         IAgentProfileResolver profileResolver,
+        IWorkspaceRootProvider workspaceRootProvider,
         ToolExecutionSettings toolExecutionSettings,
         TimeProvider timeProvider,
         ILogger<ReplSectionService> logger)
@@ -32,6 +34,7 @@ internal sealed class ReplSectionService : IReplSectionService
         _sectionStore = sectionStore;
         _sessionStore = sessionStore;
         _profileResolver = profileResolver;
+        _workspaceRootProvider = workspaceRootProvider;
         _timeProvider = timeProvider;
 
         // Establish the configured tool-output default from agent-profile.json
@@ -67,6 +70,7 @@ internal sealed class ReplSectionService : IReplSectionService
             sectionCreatedAtUtc: now,
             sectionUpdatedAtUtc: now,
             agentProfile: agentProfile,
+            workspacePath: _workspaceRootProvider.GetWorkspaceRoot(),
             modelContextWindowTokens: modelContextWindowTokens,
             modelContextMetadata: modelContextMetadata,
             activeProviderName: activeProviderName);
@@ -145,6 +149,7 @@ internal sealed class ReplSectionService : IReplSectionService
             sectionCreatedAtUtc: now,
             sectionUpdatedAtUtc: now,
             agentProfile: agentProfile,
+            workspacePath: completedSection.WorkspacePath,
             modelContextWindowTokens: modelContextWindowTokens,
             modelContextMetadata: modelContextMetadata,
             activeProviderName: activeProviderName,
@@ -251,14 +256,14 @@ internal sealed class ReplSectionService : IReplSectionService
         return session;
     }
 
-    private static void EnsureWorkspaceMatches(ConversationSectionSnapshot snapshot)
+    private void EnsureWorkspaceMatches(ConversationSectionSnapshot snapshot)
     {
         if (string.IsNullOrWhiteSpace(snapshot.WorkspacePath))
         {
             return;
         }
 
-        string currentWorkspacePath = NormalizeWorkspacePath(Directory.GetCurrentDirectory());
+        string currentWorkspacePath = NormalizeWorkspacePath(_workspaceRootProvider.GetWorkspaceRoot());
         string sectionWorkspacePath = NormalizeWorkspacePath(snapshot.WorkspacePath);
         StringComparison comparison = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase

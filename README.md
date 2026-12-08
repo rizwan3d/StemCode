@@ -116,6 +116,7 @@ Use it when you want one agent experience across:
 | Surface | Best for |
 | --- | --- |
 | Desktop app | Three-pane workspace with sessions, a live transcript with tool and diff cards, inline approvals, a stop button and queued follow-ups, `/` and `@` completion, attachments, a changes/plan/terminals inspector, a command palette, and settings for every StemCode feature. |
+| Web app | Self-hosted C# interface with server workspace selection, provider onboarding, streamed agent activity, persistent conversations, and background execution that continues after the browser closes. |
 | `stemcode` CLI | Keyboard-first work, one-shot prompts, piped input, quick reviews, and automation-friendly output. |
 | VS Code extension | Chat, selected-context prompts, file review, diff review, and applying suggestions without leaving the editor. |
 | Visual Studio extension | Docked StemCode tool window powered by the local CLI over ACP. |
@@ -380,6 +381,10 @@ Contributions are welcome. To work on StemCode from source:
    ```
 
 Open an [issue](https://github.com/rizwan3d/StemCode/issues) to report bugs or propose features, and keep pull requests focused with a clear description of the change. See [docs/documentation.md](docs/documentation.md#build-from-source) for full source-build details.
+
+## Web interface
+
+Set `STEMCODE_WEB_PASSWORD`, run the self-hosted browser interface with `docker compose up -d --build`, then open `http://localhost:8080`. See the [web deployment guide](docs/web-interface.md) for workspace mounts, provider setup, persistence, and background execution behavior.
 
 ## Support
 

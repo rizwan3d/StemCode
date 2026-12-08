@@ -3,7 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace StemCode.Application.Commands;
 
-internal static class ReplCommandCatalog
+public static class ReplCommandCatalog
 {
     private static readonly ReplCommandRegistration[] Registrations =
     [

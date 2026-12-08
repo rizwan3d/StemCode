@@ -25,6 +25,8 @@
     <ProjectReference Include="..\StemCode.CLI\StemCode.CLI.csproj" />
     <ProjectReference Include="..\StemCode\StemCode.csproj" />
     <ProjectReference Include="..\StemCode.Voice\StemCode.Voice.csproj" />
+    <!-- Aliased: StemCode.Web and StemCode.CLI both define a global top-level Program class. -->
+    <ProjectReference Include="..\StemCode.Web\StemCode.Web.csproj" Aliases="StemCodeWeb" />
   </ItemGroup>
 
   <ItemGroup>

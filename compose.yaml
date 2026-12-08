@@ -1,0 +1,26 @@
+services:
+  stemcode-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: stemcode-web:latest
+    container_name: stemcode-web
+    restart: unless-stopped
+    ports:
+      - "${STEMCODE_WEB_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      STEMCODE_WEB_DATA: /data
+      STEMCODE_WORKSPACE_ROOTS: /workspaces
+      STEMCODE_WEB_PASSWORD: ${STEMCODE_WEB_PASSWORD:?Set STEMCODE_WEB_PASSWORD before starting StemCode Web}
+    volumes:
+      - stemcode-data:/data
+      - ${STEMCODE_WORKSPACES:-./workspaces}:/workspaces
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    init: true
+
+volumes:
+  stemcode-data:

@@ -1,0 +1,7 @@
+{
+  "AllowedHosts": "*",
+  "StemCodeWeb": {
+    "DataDirectory": "data",
+    "WorkspaceRoots": "/workspaces"
+  }
+}
