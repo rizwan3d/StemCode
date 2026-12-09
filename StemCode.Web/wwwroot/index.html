@@ -40,19 +40,28 @@
     <main class="main">
       <header class="topbar">
         <button class="mobile-menu icon-button" id="mobile-menu" aria-label="Open menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-        <button class="workspace-pill" id="workspace-button">
-          <span class="workspace-dot"></span><span id="workspace-name">Select workspace</span>
-          <svg viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg>
-        </button>
+        <div class="top-left">
+          <button class="workspace-pill" id="workspace-button">
+            <span class="workspace-dot"></span><span id="workspace-name">Select workspace</span>
+            <svg viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg>
+          </button>
+          <button class="branch-pill hidden" id="branch-pill" type="button" title="Source control (Ctrl+Shift+G)" aria-label="Open source control">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10m12-7c0 4-6 4-11.5 7.5"/></svg>
+            <span class="branch-pill-name" id="branch-pill-name">main</span>
+            <span class="branch-pill-sync" id="branch-pill-sync"></span>
+            <span class="branch-pill-changes hidden" id="branch-pill-changes"></span>
+          </button>
+        </div>
         <div class="top-actions">
           <span class="background-badge" id="background-badge"><span></span> Server execution</span>
-          <button class="icon-button" id="pin-chat" title="Pin task" aria-label="Pin task"><svg viewBox="0 0 24 24"><path d="m9 4 6 0-1 6 3 3H7l3-3-1-6Zm3 9v7"/></svg></button>
-          <button class="icon-button" id="archive-chat" title="Archive task" aria-label="Archive task"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4V7Zm-1-3h18v3H3V4Zm6 7h6"/></svg></button>
-          <button class="icon-button" id="rename-chat" title="Rename task" aria-label="Rename task"><svg viewBox="0 0 24 24"><path d="m4 20 4.5-1 10-10-3.5-3.5-10 10L4 20Zm9-12 3.5 3.5"/></svg></button>
-          <button class="icon-button" id="tools-button" title="Commands, Git &amp; MCP (Ctrl+Shift+G)" aria-label="Workspace tools: commands, git and MCP" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 8v8m12-5c0 4-6 3-10 5.5"/></svg></button>
-          <button class="icon-button" id="controls-chat" title="Chat controls" aria-label="Chat controls"><svg viewBox="0 0 24 24"><path d="M4 6h10m4 0h2M4 12h4m4 0h8M4 18h12m4 0h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
-          <button class="icon-button" id="export-chat" title="Export or clone task" aria-label="Export or clone task" aria-haspopup="menu"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 19h14"/></svg></button>
-          <button class="icon-button" id="delete-chat" title="Delete task" aria-label="Delete task"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></svg></button>
+          <div class="top-tools" role="group" aria-label="Workspace tools">
+            <button class="icon-button" id="tools-button" data-open-tools="git" title="Source control (Ctrl+Shift+G)" aria-label="Source control"><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10m12-7c0 4-6 4-11.5 7.5"/></svg><span class="icon-badge hidden" id="scm-badge"></span></button>
+            <button class="icon-button" data-open-tools="commands" title="StemCode commands" aria-label="StemCode commands"><svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m8 0h6"/></svg></button>
+            <button class="icon-button" data-open-tools="mcp" title="MCP servers" aria-label="MCP servers"><svg viewBox="0 0 24 24"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0V8Zm6 9v4"/></svg></button>
+          </div>
+          <span class="top-divider" aria-hidden="true"></span>
+          <button class="icon-button" id="controls-chat" title="Chat controls (Ctrl+Shift+E)" aria-label="Chat controls"><svg viewBox="0 0 24 24"><path d="M4 6h10m4 0h2M4 12h4m4 0h8M4 18h12m4 0h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+          <button class="icon-button" id="task-menu-button" title="Task actions" aria-label="Task actions" aria-haspopup="menu"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
           <button class="icon-button" id="top-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg></button>
           <button class="icon-button" id="theme-toggle" title="Change theme" aria-label="Change theme"><svg viewBox="0 0 24 24"><path d="M20 15.2A8 8 0 1 1 8.8 4 6.5 6.5 0 0 0 20 15.2Z"/></svg></button>
         </div>
@@ -104,6 +113,21 @@
         <p class="composer-hint">StemCode can make mistakes. Review changes and commands before production use.</p>
       </section>
     </main>
+    <aside class="controls-panel tools-panel hidden" id="tools-panel" aria-labelledby="tools-title">
+      <div class="tools-resize" id="tools-resize" role="separator" aria-orientation="vertical" aria-label="Resize panel" title="Drag to resize"></div>
+      <div class="controls-header"><div><strong id="tools-title">Source Control</strong><small id="tools-subtitle">Select a workspace</small></div><button type="button" class="icon-button" id="tools-close" aria-label="Close panel" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+      <div class="tools-tabs" role="tablist" aria-label="Workspace tools">
+        <button type="button" role="tab" class="active" aria-selected="true" data-tools-tab="git"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10m12-7c0 4-6 4-11.5 7.5"/></svg>Source Control<span class="tab-count hidden" id="scm-tab-count"></span></button>
+        <button type="button" role="tab" aria-selected="false" data-tools-tab="commands"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 7 5 5-5 5m8 0h6"/></svg>Commands</button>
+        <button type="button" role="tab" aria-selected="false" data-tools-tab="mcp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0V8Zm6 9v4"/></svg>MCP</button>
+      </div>
+      <section class="tools-body" data-tools-pane="git" role="tabpanel" id="tools-git"></section>
+      <section class="tools-body hidden" data-tools-pane="commands" role="tabpanel">
+        <div class="tools-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="tools-command-search" type="search" placeholder="Search StemCode commands" autocomplete="off" aria-label="Search commands"></div>
+        <div class="tools-command-list" id="tools-command-list"></div>
+      </section>
+      <section class="tools-body hidden" data-tools-pane="mcp" role="tabpanel" id="tools-mcp"></section>
+    </aside>
   </div>
 
   <div class="modal-backdrop hidden" id="workspace-modal">
@@ -180,7 +204,7 @@
         <section class="settings-section hidden" data-pane="about">
           <div class="deploy-card"><span class="status-light"></span><div><strong>Server-backed execution</strong><p>Jobs live in the ASP.NET process, stream over SSE, and continue without an open browser tab.</p></div></div>
           <code>docker compose up -d --build</code>
-          <p class="pane-intro">MCP servers, custom tools, memory, and permission rules come from StemCode's <code>agent-profile.json</code>: the server user's file and each workspace's <code>.stemcode/agent-profile.json</code>, exactly as in the CLI. Manage MCP servers, git, and StemCode commands from the workspace tools panel in the top bar.</p>
+          <p class="pane-intro">MCP servers, custom tools, memory, and permission rules come from StemCode's <code>agent-profile.json</code>: the server user's file and each workspace's <code>.stemcode/agent-profile.json</code>, exactly as in the CLI. Manage MCP servers, source control, and StemCode commands from the workspace panel (the buttons at the right of the top bar).</p>
         </section>
         <div class="settings-footer"><span id="settings-status"></span><div><button type="button" class="secondary-button" id="settings-cancel">Cancel</button><button class="primary-button" type="submit">Save settings</button></div></div>
       </form>
@@ -213,27 +237,37 @@
     </form>
   </aside>
 
-  <aside class="controls-panel tools-panel hidden" id="tools-panel" aria-label="Workspace tools">
-    <div class="controls-header"><div><strong>Workspace tools</strong><small id="tools-subtitle">Select a workspace</small></div><button type="button" class="icon-button" id="tools-close" aria-label="Close workspace tools"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
-    <div class="tools-tabs" role="tablist" aria-label="Workspace tools">
-      <button type="button" role="tab" class="active" aria-selected="true" data-tools-tab="commands">Commands</button>
-      <button type="button" role="tab" aria-selected="false" data-tools-tab="git">Git</button>
-      <button type="button" role="tab" aria-selected="false" data-tools-tab="mcp">MCP</button>
-    </div>
-    <section class="tools-body" data-tools-pane="commands" role="tabpanel">
-      <div class="tools-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="tools-command-search" type="search" placeholder="Search StemCode commands" autocomplete="off" aria-label="Search commands"></div>
-      <div class="tools-command-list" id="tools-command-list"></div>
-    </section>
-    <section class="tools-body hidden" data-tools-pane="git" role="tabpanel" id="tools-git"></section>
-    <section class="tools-body hidden" data-tools-pane="mcp" role="tabpanel" id="tools-mcp"></section>
-  </aside>
 
-  <div class="menu hidden" id="chat-menu" role="menu">
+  <div class="menu hidden" id="chat-menu" role="menu" aria-label="Task actions">
+    <button type="button" role="menuitem" id="pin-chat">Pin task</button>
+    <button type="button" role="menuitem" id="rename-chat">Rename…</button>
+    <button type="button" role="menuitem" id="archive-chat">Archive task</button>
+    <button type="button" role="menuitem" id="clone-chat">Clone task</button>
+    <hr>
     <button type="button" role="menuitem" data-export="md">Export as Markdown</button>
     <button type="button" role="menuitem" data-export="txt">Export as plain text</button>
     <button type="button" role="menuitem" data-export="json">Export as JSON (re-importable)</button>
     <hr>
-    <button type="button" role="menuitem" id="clone-chat">Clone task</button>
+    <button type="button" role="menuitem" id="delete-chat" class="danger">Delete task… <kbd>Ctrl+Shift+⌫</kbd></button>
+  </div>
+
+  <div class="menu hidden" id="scm-menu" role="menu" aria-label="More source control actions">
+    <button type="button" role="menuitem" data-git-action="fetch">Fetch</button>
+    <button type="button" role="menuitem" data-git-action="pull">Pull (fast-forward only)</button>
+    <button type="button" role="menuitem" data-git-action="push">Push</button>
+    <hr>
+    <button type="button" role="menuitem" data-git-action="branch-picker">Switch or create branch…</button>
+    <button type="button" role="menuitem" data-git-action="stage-all">Stage all changes</button>
+    <button type="button" role="menuitem" data-git-action="unstage-all">Unstage all changes</button>
+    <hr>
+    <button type="button" role="menuitem" data-agent-prompt="review">Ask StemCode to review changes</button>
+  </div>
+
+  <div class="modal-backdrop hidden" id="confirm-modal">
+    <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+      <div class="confirm-body"><h2 id="confirm-title">Are you sure?</h2><p id="confirm-text"></p></div>
+      <div class="modal-footer"><span></span><div><button type="button" class="secondary-button" id="confirm-cancel">Cancel</button><button type="button" class="primary-button danger" id="confirm-ok">Confirm</button></div></div>
+    </div>
   </div>
 
   <div class="menu hidden" id="folder-menu" role="menu">
@@ -264,7 +298,8 @@
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>;</kbd></dt><dd>Copy last code block</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>R</kbd></dt><dd>Retry last prompt</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd></dt><dd>Chat controls</dd></div>
-        <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>G</kbd></dt><dd>Commands, Git &amp; MCP</dd></div>
+        <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>G</kbd></dt><dd>Source control panel</dd></div>
+        <div><dt><kbd>Ctrl</kbd><kbd>Enter</kbd></dt><dd>Commit (in the commit message box)</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Backspace</kbd></dt><dd>Delete task</dd></div>
         <div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Previous / next prompt from history</dd></div>
         <div><dt><kbd>@</kbd></dt><dd>Mention a workspace file</dd></div>

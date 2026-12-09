@@ -2079,19 +2079,64 @@ html.hide-usage .turn-footer .edits-summary { margin-top: 0 }
 
 :root[data-theme="light"] .diff-view, :root[data-theme="light"] .terminal-block { background: #fff }
 
-/* ---- Workspace tools panel: commands, git and MCP ---- */
-.tools-panel { width: min(460px, 100vw) }
-.tools-tabs { display: flex; gap: 4px; padding: 10px 16px 0; border-bottom: 1px solid var(--line) }
-.tools-tabs button { margin-bottom: -1px; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer }
+
+/* ---- Top bar: branch pill, workspace tools, task menu ---- */
+.top-left { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.branch-pill { display: flex; align-items: center; gap: 7px; height: 38px; max-width: 260px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: .8rem; cursor: pointer }
+.branch-pill:hover { border-color: var(--line-2); background: var(--hover) }
+.branch-pill svg { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2 }
+.branch-pill-name { overflow: hidden; font-family: var(--mono); font-size: .76rem; text-overflow: ellipsis; white-space: nowrap }
+.branch-pill-sync { flex: none; color: var(--muted); font-family: var(--mono); font-size: .7rem }
+.branch-pill-sync:empty { display: none }
+.branch-pill-changes { flex: none; min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-fg); font-size: .68rem; font-weight: 700; text-align: center }
+.top-tools { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface) }
+.top-tools .icon-button { position: relative; width: 34px; height: 32px; border-radius: 8px; color: var(--muted) }
+.top-tools .icon-button:hover { color: var(--text) }
+.top-tools .icon-button.active { background: var(--accent-soft); color: var(--accent-fg) }
+.top-tools svg { width: 17px; height: 17px }
+.icon-badge { position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border: 2px solid var(--surface); border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .58rem; font-weight: 700; line-height: 11px; text-align: center; box-sizing: border-box }
+.top-divider { width: 1px; height: 22px; margin: 0 4px; background: var(--line) }
+.menu button { display: flex; align-items: center; justify-content: space-between; gap: 16px }
+.menu button:disabled { opacity: .45; cursor: default }
+.menu button:disabled:hover { background: transparent }
+.menu kbd { color: var(--muted); font: inherit; font-size: .68rem }
+.confirm-modal { width: min(420px, 100%) }
+.confirm-body { padding: 20px 20px 16px }
+.confirm-body h2 { margin: 0 0 8px; font-size: .98rem }
+.confirm-body p { margin: 0; color: var(--text-2); font-size: .82rem; line-height: 1.55; overflow-wrap: anywhere }
+.primary-button.danger { border-color: var(--danger); background: var(--danger); color: #fff }
+@media (max-width: 1000px) { .branch-pill-name { max-width: 110px } }
+@media (max-width: 800px) { .top-divider { display: none } .branch-pill { display: none } }
+@media (max-width: 560px) { .top-tools [data-open-tools="commands"], .top-tools [data-open-tools="mcp"], #top-settings { display: none } .top-tools { border: 0; background: transparent; padding: 0 } }
+
+/* ---- Workspace panel: docked beside the chat on wide screens, overlay otherwise ---- */
+.tools-panel { width: min(420px, 100vw) }
+.tools-resize { display: none }
+@media (min-width: 1100px) {
+  .shell.tools-docked { grid-template-columns: 270px minmax(0, 1fr) var(--tools-width, 400px) }
+  .shell.sidebar-collapsed.tools-docked { grid-template-columns: 0 minmax(0, 1fr) var(--tools-width, 400px) }
+  .shell.tools-docked > .tools-panel { position: relative; z-index: 1; inset: auto; width: auto; min-width: 0; min-height: 0; box-shadow: none }
+  .tools-resize { position: absolute; z-index: 2; top: 0; bottom: 0; left: -3px; display: block; width: 6px; cursor: col-resize }
+  .tools-resize:hover, .resizing-panel .tools-resize { background: var(--accent); opacity: .5 }
+}
+.resizing-panel { cursor: col-resize; user-select: none }
+.tools-panel .controls-header { padding: 14px 14px 10px 16px }
+.tools-panel .controls-header strong { font-size: .9rem }
+.tools-tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line) }
+.tools-tabs button { display: flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 9px 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: .78rem; font-weight: 600; cursor: pointer; white-space: nowrap }
+.tools-tabs button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2 }
 .tools-tabs button:hover { color: var(--text) }
 .tools-tabs button.active { border-bottom-color: var(--accent); color: var(--text) }
-.tools-body { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 14px 16px 18px }
+.tools-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px }
+.tab-count { min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-fg); font-size: .64rem; line-height: 16px; text-align: center }
+.tools-body { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; padding: 12px 14px 18px }
 .tools-body.hidden { display: none }
 .tools-search { display: flex; flex: none; align-items: center; gap: 8px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg) }
+.tools-search:focus-within { border-color: var(--muted) }
 .tools-search svg { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2 }
 .tools-search input { flex: 1; height: 36px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: .82rem; outline: 0 }
-.tools-command-list { display: flex; flex-direction: column; gap: 4px }
-.tools-section-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--muted); font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase }
+.tools-command-list { display: flex; flex-direction: column; gap: 2px }
+.tools-section-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 2px; color: var(--muted); font-size: .66rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase }
 .tools-section-title small { margin-left: 4px; font-weight: 600 }
 .tools-command { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid transparent; border-radius: 9px }
 .tools-command:hover { border-color: var(--line); background: var(--hover) }
@@ -2103,62 +2148,148 @@ html.hide-usage .turn-footer .edits-summary { margin-top: 0 }
 .tools-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px }
 .tools-chips .tag-chip { font-size: .72rem }
 .tools-chips .tag-chip[disabled] { opacity: .5; cursor: default }
-.tools-chips .tag-chip.danger { color: var(--danger) }
-.tools-chips .primary-button { padding: 6px 12px; font-size: .76rem }
+.tag-chip.danger { color: var(--danger) }
 .tools-badge { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-family: inherit; font-size: .64rem; font-weight: 600; vertical-align: middle }
 .tools-empty { padding: 18px 4px; color: var(--muted); font-size: .8rem; text-align: center }
 .tools-note { margin: 0; color: var(--muted); font-size: .74rem; line-height: 1.5 }
 .tools-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px }
-.tools-card-title { font-size: .78rem; font-weight: 700 }
+.tools-card-title { font-size: .8rem; font-weight: 700 }
 .tools-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: .76rem }
 .tools-row .tools-chips { margin-top: 0 }
 .tools-paths { display: flex; flex-direction: column; gap: 2px }
 .tools-paths small { overflow: hidden; color: var(--muted); font-family: var(--mono); font-size: .66rem; text-overflow: ellipsis; white-space: nowrap }
 
-.git-head .tools-chips { margin-top: 0 }
-.git-branch { display: flex; align-items: center; gap: 8px; font-size: .76rem; font-weight: 600 }
-.git-branch select { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-family: var(--mono); font-size: .76rem }
-.git-branch small { flex: none; color: var(--muted); font-family: var(--mono); font-weight: 400 }
-.git-section-title .tag-chip { letter-spacing: 0; text-transform: none }
+/* ---- Source control ---- */
+.scm-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 34px 18px; text-align: center }
+.scm-empty-icon { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 4px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-fg) }
+.scm-empty-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2 }
+.scm-empty strong { font-size: .88rem }
+.scm-empty p { max-width: 300px; margin: 0 0 6px; color: var(--muted); font-size: .78rem; line-height: 1.5 }
+.scm-skeleton { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 }
+.scm-skeleton span { height: 14px; border-radius: 6px; background: linear-gradient(90deg, var(--panel-2), var(--panel-3), var(--panel-2)); background-size: 200% 100%; animation: scm-shimmer 1.2s linear infinite }
+.scm-skeleton span:nth-child(1) { width: 55% } .scm-skeleton span:nth-child(2) { height: 64px } .scm-skeleton span:nth-child(3) { width: 80% }
+@keyframes scm-shimmer { to { background-position: -200% 0 } }
+.scm-progress { position: relative; display: flex; flex: none; align-items: center; gap: 8px; overflow: hidden; padding: 7px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-fg); font-size: .74rem; font-weight: 600 }
+.scm-progress span { width: 12px; height: 12px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: scm-spin .7s linear infinite }
+@keyframes scm-spin { to { transform: rotate(360deg) } }
+.scm-error { display: flex; flex: none; align-items: flex-start; gap: 8px; padding: 10px 6px 10px 12px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 9px; background: color-mix(in srgb, var(--danger) 10%, transparent) }
+.scm-error > div { flex: 1; min-width: 0 }
+.scm-error strong { color: var(--danger); font-size: .78rem }
+.scm-error pre { max-height: 140px; margin: 4px 0 0; overflow: auto; color: var(--text-2); font: .7rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+.scm-branch-bar { display: flex; flex: none; align-items: center; gap: 4px }
+.scm-branch { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: .78rem; cursor: pointer }
+.scm-branch:hover:not(:disabled) { border-color: var(--line-2) }
+.scm-branch[aria-expanded="true"] { border-color: var(--accent) }
+.scm-branch span { flex: 1; overflow: hidden; font-family: var(--mono); text-align: left; text-overflow: ellipsis; white-space: nowrap }
+.scm-branch svg, .scm-sync svg, .scm-icon-action svg, .scm-section-action svg, .git-file-actions svg, .scm-commit-actions svg, .scm-branch-option svg, .scm-clean svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+.scm-branch svg { color: var(--muted) }
+.scm-sync { display: flex; flex: none; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: .76rem; font-weight: 600; cursor: pointer }
+.scm-sync:hover:not(:disabled) { background: var(--hover) }
+.scm-sync.pending { border-color: var(--accent); background: var(--accent-soft) }
+.scm-sync small { color: var(--muted); font-family: var(--mono); font-size: .68rem; font-weight: 500 }
+.scm-icon-action, .scm-section-action { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer }
+.scm-icon-action:hover:not(:disabled), .scm-section-action:hover:not(:disabled) { background: var(--panel-3); color: var(--text) }
+.scm-branch-bar .scm-icon-action { width: 32px; height: 32px }
+.scm-section-action { display: flex; gap: 4px; width: auto; padding: 0 8px; color: var(--accent-fg); font: inherit; font-size: .72rem; font-weight: 600 }
+button:disabled { cursor: default }
+.scm-branch:disabled, .scm-sync:disabled, .scm-icon-action:disabled, .git-file-actions button:disabled { opacity: .45 }
+.scm-branch-picker { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--accent); border-radius: 10px; background: var(--panel-2); box-shadow: 0 0 0 3px var(--accent-soft) }
+.scm-branch-picker input { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); font: .78rem var(--mono); outline: 0 }
+.scm-branch-picker input:focus { border-color: var(--muted) }
+.scm-branch-picker ul { display: flex; flex-direction: column; gap: 1px; max-height: 220px; margin: 0; padding: 0; overflow: auto; list-style: none }
+.scm-branch-option { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: .78rem; text-align: left; cursor: pointer }
+.scm-branch-option span { flex: 1; overflow: hidden; font-family: var(--mono); text-overflow: ellipsis; white-space: nowrap }
+.scm-branch-option.create span { font-family: inherit }
+.scm-branch-option.create strong { font-family: var(--mono) }
+.scm-branch-option small { flex: none; color: var(--muted); font-size: .68rem }
+.scm-branch-option svg { color: var(--muted) }
+.scm-branch-option.current svg, .scm-branch-option.create svg { color: var(--accent-fg) }
+.scm-branch-option:hover, .scm-branch-option:focus-visible { background: var(--hover); outline: 0 }
+.scm-branch-none { padding: 6px 8px; color: var(--muted); font-size: .76rem }
+.scm-hint { color: var(--muted); font-size: .66rem }
+.scm-commit { display: flex; flex: none; flex-direction: column; gap: 8px }
+.scm-commit textarea { width: 100%; min-height: 58px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--text); font: inherit; font-size: .8rem; line-height: 1.45; outline: 0; resize: vertical }
+.scm-commit textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+.scm-commit-actions { display: flex; gap: 6px }
+.scm-commit-button { display: flex; flex: 1; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 8px 12px; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600 }
+.scm-commit-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.scm-commit-button:hover:not(:disabled) { filter: brightness(1.1) }
+.scm-commit-button:disabled, .scm-ai-button:disabled { opacity: .45 }
+.scm-ai-button { display: flex; flex: none; align-items: center; gap: 6px; padding: 8px 11px; color: var(--accent-fg); font-weight: 600 }
+.scm-ai-button:hover:not(:disabled) { background: var(--accent-soft) }
+.scm-commit-foot { display: flex; align-items: center; gap: 10px; min-height: 18px }
+.scm-commit-foot label { display: flex; flex: none; align-items: center; gap: 6px; color: var(--muted); font-size: .74rem; cursor: pointer }
+.scm-commit-foot small { flex: 1; color: var(--muted); font-size: .7rem; line-height: 1.35; text-align: right }
+.scm-section { display: flex; flex: none; flex-direction: column; border-top: 1px solid var(--line) }
+.scm-section-head { display: flex; align-items: center; gap: 4px; min-height: 34px }
+.scm-section-toggle { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; padding: 6px 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; cursor: pointer }
+.scm-section-toggle:hover { color: var(--text) }
+.scm-section-toggle svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; transition: transform .15s; transform: rotate(90deg) }
+.scm-section.collapsed .scm-section-toggle svg { transform: none }
+.scm-section-toggle small { min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 999px; background: var(--panel-3); color: var(--text-2); font-size: .64rem; letter-spacing: 0; line-height: 16px; text-align: center }
+.scm-section-actions { display: flex; gap: 2px; opacity: .55; transition: opacity .12s }
+.scm-section-head:hover .scm-section-actions, .scm-section-actions:focus-within { opacity: 1 }
+.scm-section-body { padding-bottom: 8px }
+.scm-clean { display: flex; flex: none; align-items: center; gap: 10px; padding: 14px 12px; border: 1px dashed var(--line); border-radius: 10px }
+.scm-clean > svg { width: 20px; height: 20px; color: var(--added) }
+.scm-clean span { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.scm-clean strong { font-size: .8rem }
+.scm-clean small { overflow: hidden; color: var(--muted); font-size: .72rem; text-overflow: ellipsis; white-space: nowrap }
 .git-changes { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none }
-.git-change { display: flex; align-items: center; border-radius: 7px }
+.git-change { display: flex; align-items: center; min-height: 30px; padding-right: 6px; border-radius: 7px }
 .git-change:hover, .git-change.open { background: var(--hover) }
-.git-change-name { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: 5px 6px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: .78rem; text-align: left; cursor: pointer }
-.git-status { flex: none; width: 14px; font-family: var(--mono); font-size: .72rem; font-weight: 700; text-align: center; color: var(--muted) }
+.git-change-name { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: 6px 8px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: .78rem; text-align: left; cursor: pointer }
+.git-change.deleted .git-file { color: var(--muted); text-decoration: line-through }
+.git-file { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.git-dir { min-width: 0; overflow: hidden; color: var(--muted); font-size: .7rem; direction: rtl; text-align: left; text-overflow: ellipsis; white-space: nowrap }
+.git-status { flex: none; width: 16px; margin-left: 4px; font-family: var(--mono); font-size: .72rem; font-weight: 700; text-align: center; color: var(--muted) }
 .git-status-m, .git-status-r, .git-status-t { color: #d7a74b }
-.git-status-a, .git-status-u { color: var(--added) }
+.git-status-a, .git-status-untracked { color: var(--added) }
+.git-status-conflict { color: var(--danger) }
 .git-status-d { color: var(--removed) }
-.git-file { flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.git-dir { min-width: 0; overflow: hidden; color: var(--muted); font-size: .7rem; text-overflow: ellipsis; white-space: nowrap }
-.git-file-actions { display: flex; flex: none; gap: 2px; padding-right: 4px; visibility: hidden }
-.git-change:hover .git-file-actions, .git-change:focus-within .git-file-actions { visibility: visible }
-.git-file-actions button { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: .9rem; cursor: pointer }
-.git-file-actions button:hover { background: var(--line); color: var(--text) }
-.git-changes .diff-view { margin: 4px 0 8px }
-.git-changes .diff-body { max-height: 320px }
-.git-commit textarea, .mcp-editor input:not([type=checkbox]):not([type=radio]), .mcp-editor select, .mcp-editor textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: .8rem; outline: 0; resize: vertical }
-.git-commit textarea:focus, .mcp-editor input:focus, .mcp-editor select:focus, .mcp-editor textarea:focus { border-color: var(--muted) }
-.mcp-editor textarea { font-family: var(--mono); font-size: .74rem }
-.git-commit-options { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: .74rem }
-.git-commit-options label { display: flex; align-items: center; gap: 6px; cursor: pointer }
-.git-commit .primary-button { align-self: flex-end }
-.git-log { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none }
-.git-log li { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; font-size: .75rem }
-.git-log code { color: var(--accent-fg); font-family: var(--mono); font-size: .7rem }
-.git-log span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.git-log small { grid-column: 2; color: var(--muted); font-size: .68rem }
+.git-file-actions { display: flex; flex: none; gap: 1px; opacity: 0 }
+.git-change:hover .git-file-actions, .git-change:focus-within .git-file-actions, .git-change.open .git-file-actions { opacity: 1 }
+@media (hover: none) { .git-file-actions, .scm-section-actions { opacity: 1 } }
+.git-file-actions button { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer }
+.git-file-actions button:hover:not(:disabled) { background: var(--panel-3); color: var(--text) }
+.git-changes .diff-view { margin: 4px 0 8px 8px }
+.git-changes .diff-body { max-height: 360px }
+.scm-no-diff { padding: 6px 8px 10px 16px }
+.git-log { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none }
+.git-log li { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 5px 0 5px 2px; font-size: .76rem }
+.git-log li::before { content: ""; position: absolute; top: 0; bottom: 0; left: 6px; width: 1px; background: var(--line) }
+.git-log li:first-child::before { top: 12px } .git-log li:last-child::before { bottom: calc(100% - 12px) }
+.git-log-dot { position: relative; flex: none; width: 9px; height: 9px; margin-top: 4px; border: 2px solid var(--accent-fg); border-radius: 50%; background: var(--panel) }
+.git-log div { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0 }
+.git-log div span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.git-log small { overflow: hidden; color: var(--muted); font-size: .68rem; text-overflow: ellipsis; white-space: nowrap }
+.git-log code { color: var(--accent-fg); font-family: var(--mono); font-size: .68rem }
+.git-log .scm-icon-action { width: 24px; height: 24px; opacity: 0 }
+.git-log li:hover .scm-icon-action, .git-log .scm-icon-action:focus-visible { opacity: 1 }
+.git-log .scm-icon-action svg { width: 13px; height: 13px }
+.scm-options { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 4px }
 
+/* ---- MCP ---- */
+.mcp-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+.mcp-toolbar .primary-button { padding: 6px 12px; font-size: .76rem }
 .mcp-server.disabled { opacity: .6 }
 .mcp-server-head { display: flex; align-items: center; gap: 6px; font-size: .82rem }
 .mcp-server-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.mcp-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--dot) }
+.mcp-dot.on { background: var(--added); box-shadow: 0 0 8px color-mix(in srgb, var(--added) 60%, transparent) }
 .mcp-toggle { margin-left: auto }
 .mcp-toggle input { width: 32px; height: 18px; accent-color: var(--accent); cursor: pointer }
 .mcp-summary { overflow: hidden; color: var(--muted); font-family: var(--mono); font-size: .7rem; text-overflow: ellipsis; white-space: nowrap }
 .mcp-server .tools-chips { margin-top: 0 }
 .mcp-editor { display: flex; flex-direction: column; gap: 12px }
+.mcp-editor-head { display: flex; align-items: center; gap: 6px }
+.mcp-editor-head .scm-icon-action svg { transform: rotate(180deg) }
 .mcp-editor label { display: flex; flex-direction: column; gap: 5px; font-size: .75rem; font-weight: 600 }
 .mcp-editor label small { color: var(--muted); font-size: .68rem; font-weight: 400 }
 .mcp-editor .check-label { flex-direction: row; align-items: center; gap: 8px; font-weight: 400 }
+.mcp-editor input:not([type=checkbox]):not([type=radio]), .mcp-editor select, .mcp-editor textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: .8rem; outline: 0; resize: vertical }
+.mcp-editor input:focus, .mcp-editor select:focus, .mcp-editor textarea:focus { border-color: var(--muted) }
+.mcp-editor textarea { font-family: var(--mono); font-size: .74rem }
 .mcp-editor select { height: 36px }
 .mcp-transport { display: flex; flex-wrap: wrap; gap: 14px; font-size: .76rem }
 .mcp-transport label { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; cursor: pointer }
@@ -2167,7 +2298,6 @@ html.hide-usage .turn-footer .edits-summary { margin-top: 0 }
 .mcp-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
 .mcp-advanced { display: flex; flex-direction: column; gap: 12px }
 .mcp-advanced summary { margin-bottom: 10px; color: var(--muted); font-size: .76rem; cursor: pointer }
-.mcp-advanced[open] { display: flex }
 .mcp-advanced > label, .mcp-advanced > .mcp-row { margin-bottom: 10px }
-.mcp-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px }
+.mcp-editor-actions { position: sticky; bottom: -18px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 -14px -18px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--panel) }
 .mcp-editor-actions span { flex: 1; color: var(--danger); font-size: .74rem }
