@@ -53,6 +53,18 @@ public static class WebCommandPolicy
 
     private static readonly HashSet<string> BuiltInNames = new(ReplCommandCatalog.All.Select(command => command.CommandName), StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Groups for the command browser. Anything unlisted is "Session".</summary>
+    private static readonly Dictionary<string, string> Categories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["autocommit"] = "Git", ["worktree"] = "Git", ["undo"] = "Git", ["redo"] = "Git", ["rewind"] = "Git", ["share"] = "Git",
+        ["mcp"] = "MCP & tools", ["lsp"] = "MCP & tools", ["index"] = "MCP & tools", ["skill"] = "MCP & tools", ["terminals"] = "MCP & tools", ["tooloutput"] = "MCP & tools", ["reload"] = "MCP & tools",
+        ["models"] = "Model & agent", ["use"] = "Model & agent", ["profile"] = "Model & agent", ["agent"] = "Model & agent", ["reasoning"] = "Model & agent", ["thinking"] = "Model & agent", ["output-style"] = "Model & agent", ["lessons"] = "Model & agent",
+        ["allow"] = "Permissions", ["deny"] = "Permissions", ["permissions"] = "Permissions", ["rules"] = "Permissions", ["redact"] = "Permissions",
+        ["config"] = "Diagnostics", ["doctor"] = "Diagnostics", ["version"] = "Diagnostics", ["budget"] = "Diagnostics", ["setting"] = "Diagnostics", ["disableanalytics"] = "Diagnostics", ["init"] = "Diagnostics"
+    };
+
+    public static string Category(string commandName) => Categories.GetValueOrDefault(commandName, "Session");
+
     /// <summary>
     /// Workspace custom commands (<c>.stemcode/commands</c>) and MCP prompts
     /// (<c>/mcp__server__prompt</c>) are expanded by the agent turn, not by the

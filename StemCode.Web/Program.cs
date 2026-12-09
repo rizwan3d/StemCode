@@ -122,6 +122,7 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.MapStemCodeApi();
+app.MapWorkspaceToolsApi();
 app.MapFallback(context =>
 {
     // Unknown API routes get a JSON 404 instead of the page.

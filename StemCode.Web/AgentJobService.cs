@@ -27,6 +27,7 @@ public sealed class AgentJobService : BackgroundService
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _slots;
     private readonly TimeSpan _runtimeIdleLifetime;
+    private long _configGeneration;
     private readonly WebStateStore _store;
     private readonly WorkspaceBrowser? _workspaces;
     private readonly ILogger<AgentJobService> _logger;
@@ -92,6 +93,13 @@ public sealed class AgentJobService : BackgroundService
         await EnqueuePromptAsync(conversationId, prompt);
         return true;
     }
+
+    /// <summary>
+    /// Makes every conversation build a fresh agent runtime on its next turn (resuming
+    /// its session), so changes to StemCode's agent-profile.json, such as MCP servers,
+    /// take effect without restarting the server.
+    /// </summary>
+    public void ReloadRuntimes() => Interlocked.Increment(ref _configGeneration);
 
     public bool IsActive(Guid conversationId) =>
         _lanes.TryGetValue(conversationId, out Lane? lane) && lane.IsBusy;
@@ -479,7 +487,7 @@ public sealed class AgentJobService : BackgroundService
 
     private async Task<RuntimeState> GetRuntimeAsync(Guid id, Lane lane, WebConversation conversation, WebSettings settings, string apiKey, CancellationToken cancellationToken)
     {
-        string fingerprint = RuntimeFingerprint(settings, apiKey, conversation.Workspace);
+        string fingerprint = RuntimeFingerprint(settings, apiKey, conversation.Workspace) + "#" + Interlocked.Read(ref _configGeneration);
         if (lane.Runtime is { } existing)
         {
             if (existing.Fingerprint == fingerprint) return existing;
