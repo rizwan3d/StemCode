@@ -1,5 +1,8 @@
 # syntax=docker/dockerfile:1.7
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# Pinned to the SDK in global.json: the packages.lock.json files record SDK-implicit
+# packages (e.g. Microsoft.NET.ILLink.Tasks) whose versions follow the SDK, so a
+# floating tag breaks both SDK resolution and --locked-mode restore.
+FROM mcr.microsoft.com/dotnet/sdk:10.0.103 AS build
 WORKDIR /src
 
 COPY Directory.Build.props global.json StemCode.slnx ./
