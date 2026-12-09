@@ -21,3 +21,9 @@ StemCode.Voice
 python
 js
 packaging
+node_modules
+.nuget-packages
+.tmp
+docs
+scripts
+StemCode.Web/data

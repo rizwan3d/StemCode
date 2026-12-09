@@ -13,13 +13,24 @@ RUN dotnet publish StemCode.Web/StemCode.Web.csproj -c Release --no-restore -o /
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
-RUN addgroup --system --gid 10001 stemcode && adduser --system --uid 10001 --ingroup stemcode stemcode \
-    && mkdir -p /data /workspaces && chown -R stemcode:stemcode /app /data /workspaces
+# The agent's tools shell out to git (status, diffs, worktrees, auto-commit) and
+# use ripgrep for fast search when it is available.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ripgrep openssh-client procps ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    # Mounted repositories are usually owned by a host user; let git operate on them.
+    && git config --system --add safe.directory '*'
+RUN addgroup --system --gid 10001 stemcode && adduser --system --uid 10001 --ingroup stemcode --home /data/home stemcode \
+    && mkdir -p /data/home /workspaces && chown -R stemcode:stemcode /app /data /workspaces
 COPY --from=build --chown=stemcode:stemcode /app/publish .
 USER stemcode
+# HOME lives on the data volume so StemCode's own sessions (used to resume a task
+# after a restart), user-level agent-profile.json (MCP servers, tools), logs, and
+# git/ssh configuration persist with the web data.
 ENV ASPNETCORE_URLS=http://+:8080 \
     STEMCODE_WEB_DATA=/data \
     STEMCODE_WORKSPACE_ROOTS=/workspaces \
+    HOME=/data/home \
     DOTNET_EnableDiagnostics=0
 EXPOSE 8080
 VOLUME ["/data", "/workspaces"]

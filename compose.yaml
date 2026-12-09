@@ -7,12 +7,22 @@ services:
     container_name: stemcode-web
     restart: unless-stopped
     ports:
-      - "${STEMCODE_WEB_PORT:-8080}:8080"
+      - "${STEMCODE_WEB_BIND:-127.0.0.1}:${STEMCODE_WEB_PORT:-8080}:8080"
     environment:
       ASPNETCORE_URLS: http://+:8080
       STEMCODE_WEB_DATA: /data
       STEMCODE_WORKSPACE_ROOTS: /workspaces
       STEMCODE_WEB_PASSWORD: ${STEMCODE_WEB_PASSWORD:?Set STEMCODE_WEB_PASSWORD before starting StemCode Web}
+      # Optional tuning:
+      STEMCODE_WEB_MAX_CONCURRENT_TASKS: ${STEMCODE_WEB_MAX_CONCURRENT_TASKS:-4}
+      STEMCODE_WEB_RUNTIME_IDLE_MINUTES: ${STEMCODE_WEB_RUNTIME_IDLE_MINUTES:-30}
+      # Set to true only behind a reverse proxy you control (TLS termination).
+      STEMCODE_WEB_TRUST_FORWARDED_HEADERS: ${STEMCODE_WEB_TRUST_FORWARDED_HEADERS:-false}
+      # Identity for commits the agent makes (auto-commit, worktrees).
+      GIT_AUTHOR_NAME: ${GIT_AUTHOR_NAME:-StemCode}
+      GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-stemcode@localhost}
+      GIT_COMMITTER_NAME: ${GIT_AUTHOR_NAME:-StemCode}
+      GIT_COMMITTER_EMAIL: ${GIT_AUTHOR_EMAIL:-stemcode@localhost}
     volumes:
       - stemcode-data:/data
       - ${STEMCODE_WORKSPACES:-./workspaces}:/workspaces
@@ -21,6 +31,8 @@ services:
     cap_drop:
       - ALL
     init: true
+    # Lets running tasks record that they stopped before the container is killed.
+    stop_grace_period: 45s
 
 volumes:
   stemcode-data:
