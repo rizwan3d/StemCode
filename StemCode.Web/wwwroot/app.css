@@ -2078,3 +2078,96 @@ html.hide-usage .turn-footer .edits-summary { margin-top: 0 }
 .file-option-icon { width: 15px; height: 15px; color: var(--muted) }
 
 :root[data-theme="light"] .diff-view, :root[data-theme="light"] .terminal-block { background: #fff }
+
+/* ---- Workspace tools panel: commands, git and MCP ---- */
+.tools-panel { width: min(460px, 100vw) }
+.tools-tabs { display: flex; gap: 4px; padding: 10px 16px 0; border-bottom: 1px solid var(--line) }
+.tools-tabs button { margin-bottom: -1px; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer }
+.tools-tabs button:hover { color: var(--text) }
+.tools-tabs button.active { border-bottom-color: var(--accent); color: var(--text) }
+.tools-body { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 14px 16px 18px }
+.tools-body.hidden { display: none }
+.tools-search { display: flex; flex: none; align-items: center; gap: 8px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg) }
+.tools-search svg { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2 }
+.tools-search input { flex: 1; height: 36px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: .82rem; outline: 0 }
+.tools-command-list { display: flex; flex-direction: column; gap: 4px }
+.tools-section-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--muted); font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase }
+.tools-section-title small { margin-left: 4px; font-weight: 600 }
+.tools-command { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid transparent; border-radius: 9px }
+.tools-command:hover { border-color: var(--line); background: var(--hover) }
+.tools-command-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; cursor: pointer }
+.tools-command-text strong { font-family: var(--mono); font-size: .8rem }
+.tools-command-text span { color: var(--text); font-size: .76rem }
+.tools-command-text code { overflow: hidden; color: var(--muted); font-family: var(--mono); font-size: .68rem; text-overflow: ellipsis; white-space: nowrap }
+.tools-command .secondary-button { flex: none; padding: 4px 10px; font-size: .74rem }
+.tools-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px }
+.tools-chips .tag-chip { font-size: .72rem }
+.tools-chips .tag-chip[disabled] { opacity: .5; cursor: default }
+.tools-chips .tag-chip.danger { color: var(--danger) }
+.tools-chips .primary-button { padding: 6px 12px; font-size: .76rem }
+.tools-badge { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-family: inherit; font-size: .64rem; font-weight: 600; vertical-align: middle }
+.tools-empty { padding: 18px 4px; color: var(--muted); font-size: .8rem; text-align: center }
+.tools-note { margin: 0; color: var(--muted); font-size: .74rem; line-height: 1.5 }
+.tools-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px }
+.tools-card-title { font-size: .78rem; font-weight: 700 }
+.tools-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: .76rem }
+.tools-row .tools-chips { margin-top: 0 }
+.tools-paths { display: flex; flex-direction: column; gap: 2px }
+.tools-paths small { overflow: hidden; color: var(--muted); font-family: var(--mono); font-size: .66rem; text-overflow: ellipsis; white-space: nowrap }
+
+.git-head .tools-chips { margin-top: 0 }
+.git-branch { display: flex; align-items: center; gap: 8px; font-size: .76rem; font-weight: 600 }
+.git-branch select { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-family: var(--mono); font-size: .76rem }
+.git-branch small { flex: none; color: var(--muted); font-family: var(--mono); font-weight: 400 }
+.git-section-title .tag-chip { letter-spacing: 0; text-transform: none }
+.git-changes { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none }
+.git-change { display: flex; align-items: center; border-radius: 7px }
+.git-change:hover, .git-change.open { background: var(--hover) }
+.git-change-name { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: 5px 6px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: .78rem; text-align: left; cursor: pointer }
+.git-status { flex: none; width: 14px; font-family: var(--mono); font-size: .72rem; font-weight: 700; text-align: center; color: var(--muted) }
+.git-status-m, .git-status-r, .git-status-t { color: #d7a74b }
+.git-status-a, .git-status-u { color: var(--added) }
+.git-status-d { color: var(--removed) }
+.git-file { flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.git-dir { min-width: 0; overflow: hidden; color: var(--muted); font-size: .7rem; text-overflow: ellipsis; white-space: nowrap }
+.git-file-actions { display: flex; flex: none; gap: 2px; padding-right: 4px; visibility: hidden }
+.git-change:hover .git-file-actions, .git-change:focus-within .git-file-actions { visibility: visible }
+.git-file-actions button { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: .9rem; cursor: pointer }
+.git-file-actions button:hover { background: var(--line); color: var(--text) }
+.git-changes .diff-view { margin: 4px 0 8px }
+.git-changes .diff-body { max-height: 320px }
+.git-commit textarea, .mcp-editor input:not([type=checkbox]):not([type=radio]), .mcp-editor select, .mcp-editor textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: .8rem; outline: 0; resize: vertical }
+.git-commit textarea:focus, .mcp-editor input:focus, .mcp-editor select:focus, .mcp-editor textarea:focus { border-color: var(--muted) }
+.mcp-editor textarea { font-family: var(--mono); font-size: .74rem }
+.git-commit-options { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: .74rem }
+.git-commit-options label { display: flex; align-items: center; gap: 6px; cursor: pointer }
+.git-commit .primary-button { align-self: flex-end }
+.git-log { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none }
+.git-log li { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; font-size: .75rem }
+.git-log code { color: var(--accent-fg); font-family: var(--mono); font-size: .7rem }
+.git-log span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.git-log small { grid-column: 2; color: var(--muted); font-size: .68rem }
+
+.mcp-server.disabled { opacity: .6 }
+.mcp-server-head { display: flex; align-items: center; gap: 6px; font-size: .82rem }
+.mcp-server-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.mcp-toggle { margin-left: auto }
+.mcp-toggle input { width: 32px; height: 18px; accent-color: var(--accent); cursor: pointer }
+.mcp-summary { overflow: hidden; color: var(--muted); font-family: var(--mono); font-size: .7rem; text-overflow: ellipsis; white-space: nowrap }
+.mcp-server .tools-chips { margin-top: 0 }
+.mcp-editor { display: flex; flex-direction: column; gap: 12px }
+.mcp-editor label { display: flex; flex-direction: column; gap: 5px; font-size: .75rem; font-weight: 600 }
+.mcp-editor label small { color: var(--muted); font-size: .68rem; font-weight: 400 }
+.mcp-editor .check-label { flex-direction: row; align-items: center; gap: 8px; font-weight: 400 }
+.mcp-editor select { height: 36px }
+.mcp-transport { display: flex; flex-wrap: wrap; gap: 14px; font-size: .76rem }
+.mcp-transport label { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; cursor: pointer }
+.mcp-fields { display: flex; flex-direction: column; gap: 12px }
+.mcp-fields.hidden { display: none }
+.mcp-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.mcp-advanced { display: flex; flex-direction: column; gap: 12px }
+.mcp-advanced summary { margin-bottom: 10px; color: var(--muted); font-size: .76rem; cursor: pointer }
+.mcp-advanced[open] { display: flex }
+.mcp-advanced > label, .mcp-advanced > .mcp-row { margin-bottom: 10px }
+.mcp-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px }
+.mcp-editor-actions span { flex: 1; color: var(--danger); font-size: .74rem }

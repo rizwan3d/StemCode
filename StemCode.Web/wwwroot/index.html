@@ -49,6 +49,7 @@
           <button class="icon-button" id="pin-chat" title="Pin task" aria-label="Pin task"><svg viewBox="0 0 24 24"><path d="m9 4 6 0-1 6 3 3H7l3-3-1-6Zm3 9v7"/></svg></button>
           <button class="icon-button" id="archive-chat" title="Archive task" aria-label="Archive task"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4V7Zm-1-3h18v3H3V4Zm6 7h6"/></svg></button>
           <button class="icon-button" id="rename-chat" title="Rename task" aria-label="Rename task"><svg viewBox="0 0 24 24"><path d="m4 20 4.5-1 10-10-3.5-3.5-10 10L4 20Zm9-12 3.5 3.5"/></svg></button>
+          <button class="icon-button" id="tools-button" title="Commands, Git &amp; MCP (Ctrl+Shift+G)" aria-label="Workspace tools: commands, git and MCP" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 8v8m12-5c0 4-6 3-10 5.5"/></svg></button>
           <button class="icon-button" id="controls-chat" title="Chat controls" aria-label="Chat controls"><svg viewBox="0 0 24 24"><path d="M4 6h10m4 0h2M4 12h4m4 0h8M4 18h12m4 0h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
           <button class="icon-button" id="export-chat" title="Export or clone task" aria-label="Export or clone task" aria-haspopup="menu"><svg viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 19h14"/></svg></button>
           <button class="icon-button" id="delete-chat" title="Delete task" aria-label="Delete task"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></svg></button>
@@ -179,7 +180,7 @@
         <section class="settings-section hidden" data-pane="about">
           <div class="deploy-card"><span class="status-light"></span><div><strong>Server-backed execution</strong><p>Jobs live in the ASP.NET process, stream over SSE, and continue without an open browser tab.</p></div></div>
           <code>docker compose up -d --build</code>
-          <p class="pane-intro">MCP servers, custom tools, memory, and permission rules come from StemCode's <code>agent-profile.json</code>: the server user's file and each workspace's <code>.stemcode/agent-profile.json</code>, exactly as in the CLI.</p>
+          <p class="pane-intro">MCP servers, custom tools, memory, and permission rules come from StemCode's <code>agent-profile.json</code>: the server user's file and each workspace's <code>.stemcode/agent-profile.json</code>, exactly as in the CLI. Manage MCP servers, git, and StemCode commands from the workspace tools panel in the top bar.</p>
         </section>
         <div class="settings-footer"><span id="settings-status"></span><div><button type="button" class="secondary-button" id="settings-cancel">Cancel</button><button class="primary-button" type="submit">Save settings</button></div></div>
       </form>
@@ -210,6 +211,21 @@
       <div class="controls-stats" id="controls-stats"></div>
       <div class="controls-footer"><span id="controls-status"></span><button type="submit" class="primary-button">Save</button></div>
     </form>
+  </aside>
+
+  <aside class="controls-panel tools-panel hidden" id="tools-panel" aria-label="Workspace tools">
+    <div class="controls-header"><div><strong>Workspace tools</strong><small id="tools-subtitle">Select a workspace</small></div><button type="button" class="icon-button" id="tools-close" aria-label="Close workspace tools"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <div class="tools-tabs" role="tablist" aria-label="Workspace tools">
+      <button type="button" role="tab" class="active" aria-selected="true" data-tools-tab="commands">Commands</button>
+      <button type="button" role="tab" aria-selected="false" data-tools-tab="git">Git</button>
+      <button type="button" role="tab" aria-selected="false" data-tools-tab="mcp">MCP</button>
+    </div>
+    <section class="tools-body" data-tools-pane="commands" role="tabpanel">
+      <div class="tools-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="tools-command-search" type="search" placeholder="Search StemCode commands" autocomplete="off" aria-label="Search commands"></div>
+      <div class="tools-command-list" id="tools-command-list"></div>
+    </section>
+    <section class="tools-body hidden" data-tools-pane="git" role="tabpanel" id="tools-git"></section>
+    <section class="tools-body hidden" data-tools-pane="mcp" role="tabpanel" id="tools-mcp"></section>
   </aside>
 
   <div class="menu hidden" id="chat-menu" role="menu">
@@ -248,6 +264,7 @@
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>;</kbd></dt><dd>Copy last code block</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>R</kbd></dt><dd>Retry last prompt</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd></dt><dd>Chat controls</dd></div>
+        <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>G</kbd></dt><dd>Commands, Git &amp; MCP</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Backspace</kbd></dt><dd>Delete task</dd></div>
         <div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Previous / next prompt from history</dd></div>
         <div><dt><kbd>@</kbd></dt><dd>Mention a workspace file</dd></div>
@@ -264,5 +281,6 @@
   <script src="/lib/highlight.js-11.11.1/highlight.min.js" integrity="sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU" defer></script>
   <script src="/tools.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/workspace-tools.js" defer></script>
 </body>
 </html>
