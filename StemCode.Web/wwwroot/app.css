@@ -878,6 +878,10 @@ details[open] > summary .disclosure-chevron {
 :root[data-theme="light"] .topbar { background: #f7f8fce8 }
 :root[data-theme="light"] .suggestions button { background: #fff; color: #344054 }
 :root[data-theme="light"] .suggestions button:hover { background: #f5f3ff }
+:root[data-theme="light"] .workspace-pill { background: #fff; color: var(--text) }
+:root[data-theme="light"] .workspace-pill:hover { background: #f5f3ff; border-color: #c9cfe0 }
+:root[data-theme="light"] .model-search { background: #fff; border-color: #d4d9e6; color: #667085 }
+:root[data-theme="light"] .model-search:focus-within { border-color: #98a2b3; box-shadow: 0 0 0 1px #98a2b3 }
 :root[data-theme="light"] .message.user .bubble { background: #e7eaf1 }
 :root[data-theme="light"] .composer-wrap { background: linear-gradient(transparent, #f7f8fc 24%, #f7f8fc) }
 :root[data-theme="light"] .composer { background: #fff; border-color: #cfd6e5; box-shadow: 0 16px 50px #65718a24 }

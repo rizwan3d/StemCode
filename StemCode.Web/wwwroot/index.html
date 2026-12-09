@@ -84,7 +84,7 @@
               <input id="attachment-input" type="file" multiple hidden>
               <button type="button" class="tool-button hidden" id="voice-button" title="Dictate (voice input)" aria-label="Dictate" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
               <select id="profile-select" aria-label="Agent profile"><option value="build">Build</option><option value="plan">Plan</option><option value="review">Review</option><option value="explore">Explore</option><option value="general">General</option></select>
-              <select id="reasoning-select" aria-label="Reasoning effort"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">XHigh</option><option value="max">Max</option></select>
+              <select id="reasoning-select" aria-label="Reasoning effort"><option value="none">None</option><option value="minimal">Minimal</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">XHigh</option><option value="max">Max</option></select>
               <button type="button" class="model-button" id="model-button" aria-label="Choose model" aria-haspopup="dialog" aria-expanded="false" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3Z"/><path d="m18.5 14 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></svg>
                 <span id="model-button-label">No model</span>
@@ -135,11 +135,12 @@
           <label>Provider<select id="provider-select" required></select></label>
           <label>API key<input id="api-key-input" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved key"><small>Encrypted at rest with ASP.NET Core Data Protection.</small></label>
           <label>Base URL<input id="base-url-input" type="url" placeholder="Provider default"></label>
+          <label id="transport-row" class="hidden">API<select id="transport-select"><option value="ChatCompletions">Chat Completions</option><option value="Responses">Responses</option></select><small>Use Responses for models that are only offered through the OpenAI Responses API.</small></label>
         </section>
         <section class="settings-section hidden" data-pane="agent">
           <label>Default profile<select id="settings-profile"><option value="build">Build</option><option value="plan">Plan</option><option value="review">Review</option><option value="explore">Explore</option><option value="general">General</option></select></label>
           <label>Thinking<select id="thinking-select"><option value="on">On</option><option value="off">Off</option></select></label>
-          <label>Reasoning effort<select id="settings-reasoning"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">XHigh</option><option value="max">Max</option></select></label>
+          <label>Reasoning effort<select id="settings-reasoning"><option value="none">None</option><option value="minimal">Minimal</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">XHigh</option><option value="max">Max</option></select></label>
           <label class="toggle-row"><span><strong>Show reasoning</strong><small>Display model reasoning events in the transcript.</small></span><input id="show-reasoning" type="checkbox" role="switch"></label>
           <label class="toggle-row"><span><strong>Anonymous telemetry</strong><small>Share product usage telemetry with StemCode.</small></span><input id="telemetry" type="checkbox" role="switch"></label>
         </section>
@@ -176,6 +177,7 @@
         <section class="settings-section hidden" data-pane="about">
           <div class="deploy-card"><span class="status-light"></span><div><strong>Server-backed execution</strong><p>Jobs live in the ASP.NET process, stream over SSE, and continue without an open browser tab.</p></div></div>
           <code>docker compose up -d --build</code>
+          <p class="pane-intro">MCP servers, custom tools, memory, and permission rules come from StemCode's <code>agent-profile.json</code>: the server user's file and each workspace's <code>.stemcode/agent-profile.json</code>, exactly as in the CLI.</p>
         </section>
         <div class="settings-footer"><span id="settings-status"></span><div><button type="button" class="secondary-button" id="settings-cancel">Cancel</button><button class="primary-button" type="submit">Save settings</button></div></div>
       </form>
@@ -254,8 +256,8 @@
 
   <form id="prompt-form" hidden></form>
   <div class="toast hidden" id="toast"></div>
-  <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.3.2/dist/markdown-it.min.js" integrity="sha384-hxAvKEbHozQqowCqu4B3mOihRnvATKzN8DX89pnQPo00/TFaxvQpmBgbE77Zjv61" crossorigin="anonymous" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.11.1/highlight.min.js" integrity="sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU" crossorigin="anonymous" defer></script>
+  <script src="/lib/markdown-it-14.3.2/markdown-it.min.js" integrity="sha384-hxAvKEbHozQqowCqu4B3mOihRnvATKzN8DX89pnQPo00/TFaxvQpmBgbE77Zjv61" defer></script>
+  <script src="/lib/highlight.js-11.11.1/highlight.min.js" integrity="sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
