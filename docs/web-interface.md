@@ -27,6 +27,14 @@ Agent activity follows the VS Code extension's layout. Each tool call is one lin
 
 Type `@` to search the workspace's files and insert a path (build output, dependencies, and VCS folders are skipped). ↑ and ↓ step through the prompts you sent from this browser. While a task is working you can keep typing: Enter queues the prompt, and queued prompts are sent one at a time when the task finishes. Queued prompts can be edited or removed; if a turn is stopped or fails, the queue pauses until you send the next prompt or clear it. The queue lives in the open tab. Esc in the composer, or the Stop button, stops the running task.
 
+## Workspace tools: commands, git, and MCP
+
+The branch icon in the top bar (Ctrl+Shift+G) opens a panel for the selected workspace with three tabs:
+
+- **Commands** lists every StemCode command by group (Git, MCP & tools, Model & agent, Session, Permissions, Diagnostics), plus the workspace's custom commands from `.stemcode/commands`. Run sends the command to the current task (starting one if needed); commands with simple choices, such as `/autocommit [on|off|status]`, get a button per choice; commands that need an argument are inserted into the composer. Custom commands and MCP prompts (`/mcp__server__prompt`) also appear in the `/` picker and run as agent turns, as in the CLI.
+- **Git** shows the branch, ahead/behind counts, and staged and unstaged changes. Select a file to see its diff, and stage, unstage, or discard it. The tab can also commit (optionally staging everything or amending), create and switch branches, and fetch, pull (fast-forward only), and push (setting the upstream on the first push). StemCode's own git options sit alongside: `/autocommit`, `/undo`, `/redo`, `/rewind`, `/worktree`, and buttons that ask the agent to review the changes or write the commit. Git runs on the server without a terminal, so it never prompts for credentials: remotes must authenticate with SSH keys or a credential helper available to the server user. File actions are limited to paths inside the workspace.
+- **MCP** edits the `mcpServers` section of `agent-profile.json`, in the workspace's `.stemcode/` folder or the server user's file, and keeps every other setting in the file. Add stdio servers (command, arguments, environment, working directory) or HTTP servers (URL, bearer-token variable, headers), set tool approval and filters, and enable, disable, or remove servers. Environment and header values are never sent back to the browser; they show as `********` and are kept unless replaced. Changes apply from each task's next prompt. **Live status** runs `/mcp` in the current task. A stdio server runs as the server's user, so only people trusted with the server should have access to this page.
+
 ## Interface preferences
 
 Settings → Interface is stored per browser: send with Enter or Ctrl/⌘+Enter, chat width, text size, read-aloud voice, code wrapping, usage details, and desktop notifications when a background tab's task finishes or needs input. The microphone button dictates into the composer where the browser supports the Web Speech API. Press Ctrl/⌘+/ for the keyboard shortcut list.
@@ -79,7 +87,7 @@ StemCode Web drives the same agent as the CLI through the StemCode SDK. Each con
 
 - **Providers**: OpenAI and OpenAI-compatible providers can use the Chat Completions or the Responses API (Settings → Provider → API). StemCode streams answers token by token over the Responses API; over Chat Completions each answer appears when the model call finishes.
 - **Profiles**: the profile picker lists StemCode's built-in profiles plus any the selected workspace defines.
-- **Commands**: the `/` picker lists the CLI's slash commands except those that only make sense in a terminal (`/exit`, `/copy`, `/update`, `/setup-sandbox`, `/onboard`, `/provider`, `/export`); the server rejects those with an explanation.
+- **Commands**: the `/` picker and the Commands tab list the CLI's slash commands except those that only make sense in a terminal (`/exit`, `/copy`, `/update`, `/setup-sandbox`, `/onboard`, `/provider`, `/export`); the server rejects those with an explanation.
 - **Container tooling**: the image includes `git` (with `safe.directory` set so mounted repositories owned by another user work), `ripgrep`, and `ssh`. It does not include language SDKs; build or derive an image with the toolchains your repositories need if the agent should build and test them. Set `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` for commits the agent makes. The container user (UID 10001) needs write access to the mounted workspaces.
 
 ## Configuration reference
