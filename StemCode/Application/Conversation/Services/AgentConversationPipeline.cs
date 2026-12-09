@@ -2147,18 +2147,18 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
     private static IReadOnlyList<(string ToolCallId, string ToolOutputMessage)> CreateStoredToolResultMessages(
         ConversationSectionTurn turn)
     {
-        if (turn.ToolOutputMessages.Count == 0)
+        if (turn.ToolCalls.Count == 0)
         {
             return [];
         }
 
         List<(string ToolCallId, string ToolOutputMessage)> results = [];
-        for (int index = 0; index < turn.ToolOutputMessages.Count; index++)
+        for (int index = 0; index < turn.ToolCalls.Count; index++)
         {
-            string toolCallId = index < turn.ToolCalls.Count
-                ? turn.ToolCalls[index].Id
-                : $"{turn.TurnId}-tool-{index + 1}";
-            results.Add((toolCallId, turn.ToolOutputMessages[index]));
+            string output = index < turn.ToolOutputMessages.Count
+                ? turn.ToolOutputMessages[index]
+                : "Tool execution completed, but its stored output is unavailable.";
+            results.Add((turn.ToolCalls[index].Id, output));
         }
 
         return results;
@@ -3098,12 +3098,27 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
         ToolExecutionBatchResult? batchResult,
         ReplSessionContext session)
     {
-        return batchResult is null
-            ? []
-            : _toolOutputFormatter
-                .FormatResults(batchResult)
-                .Select(message => TruncateToolResultContent(session, message))
-                .ToArray();
+        if (batchResult is null)
+        {
+            return [];
+        }
+
+        // Stored outputs are replayed as protocol-level `tool` messages on the
+        // next provider request, so their indexes must stay aligned with the
+        // stored tool calls. The display formatter may group adjacent file edits
+        // or suppress successful plan updates, which is useful for the console
+        // but would leave an assistant tool call without a matching response.
+        return batchResult.Results
+            .Select(result =>
+            {
+                IReadOnlyList<string> formatted = _toolOutputFormatter.FormatResults(
+                    new ToolExecutionBatchResult([result]));
+                string message = formatted.Count == 1
+                    ? formatted[0]
+                    : result.ToDisplayText();
+                return TruncateToolResultContent(session, message);
+            })
+            .ToArray();
     }
 
     private ConversationFailureInfo CreateFailureInfo(
