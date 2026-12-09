@@ -31,7 +31,7 @@ on:
         type: boolean
         default: true
       tag:
-        description: Extra image tag to apply
+        description: Extra image tags, comma or space separated (e.g. v1.1.25, latest)
         type: string
         required: false
         default: 'latest'
@@ -81,6 +81,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Parse extra tags
+        id: extra-tags
+        env:
+          INPUT_TAGS: ${{ inputs.tag }}
+        run: |
+          tags=$(echo "$INPUT_TAGS" | tr ', ' '\n\n' | sed '/^$/d')
+          for t in $tags; do
+            if ! [[ "$t" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+              echo "::error::Invalid Docker tag: '$t' (allowed: letters, digits, _ . -; max 128 chars)"
+              exit 1
+            fi
+          done
+          {
+            echo 'tags<<EOF'
+            for t in $tags; do echo "type=raw,value=$t"; done
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Extract image metadata
         id: metadata
         uses: docker/metadata-action@v5
@@ -94,7 +112,7 @@ jobs:
             type=semver,pattern={{major}}
             type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' }}
-            type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
+            ${{ steps.extra-tags.outputs.tags }}
 
       - name: Build and publish
         uses: docker/build-push-action@v6
