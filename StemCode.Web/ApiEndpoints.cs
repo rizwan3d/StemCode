@@ -77,6 +77,15 @@ public static class ApiEndpoints
             { return Results.BadRequest(new { error = exception.Message }); }
         });
 
+        // Files for @-mentions in the composer.
+        api.MapGet("/files", (string? workspace, string? query, WorkspaceBrowser browser) =>
+        {
+            if (string.IsNullOrWhiteSpace(workspace)) return Results.BadRequest(new { error = "Choose a workspace first." });
+            try { return Results.Ok(browser.SearchFiles(workspace, query)); }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or ArgumentException)
+            { return Results.BadRequest(new { error = exception.Message }); }
+        });
+
         api.MapPost("/workspaces", (CreateDirectoryRequest request, WorkspaceBrowser browser) =>
         {
             try { return Results.Ok(browser.CreateDirectory(request.Path, request.Name)); }

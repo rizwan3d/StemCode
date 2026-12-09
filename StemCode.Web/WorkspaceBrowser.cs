@@ -92,6 +92,69 @@ public sealed class WorkspaceBrowser
         return new DirectoryEntry(directory.Name, directory.FullName, true);
     }
 
+    /// <summary>Folders that are never worth suggesting files from: VCS data, dependencies and build output.</summary>
+    private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", ".hg", ".svn", ".vs", ".idea", "node_modules", "bin", "obj", "dist", "out", "build",
+        "target", "coverage", "__pycache__", ".venv", "venv", ".next", ".nuget-packages", "packages"
+    };
+
+    private const int MaxFilesScanned = 20_000;
+
+    /// <summary>
+    /// Finds files in a workspace for @-mentions. Returns workspace-relative paths with forward
+    /// slashes, best matches first: name prefix, then name substring, then path substring.
+    /// The walk is bounded and does not follow links, so it cannot leave the workspace.
+    /// </summary>
+    public IReadOnlyList<string> SearchFiles(string workspace, string? query, int limit = 30)
+    {
+        string root = ValidateSelection(workspace);
+        string needle = (query ?? string.Empty).Trim().Replace('\\', '/');
+        limit = Math.Clamp(limit, 1, 100);
+        List<(int Rank, string Path)> matches = [];
+        Stack<DirectoryInfo> pending = new([new DirectoryInfo(root)]);
+        int scanned = 0;
+
+        while (pending.Count > 0 && scanned < MaxFilesScanned)
+        {
+            DirectoryInfo directory = pending.Pop();
+            IEnumerable<FileSystemInfo> children;
+            try { children = directory.EnumerateFileSystemInfos().ToArray(); }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException) { continue; }
+
+            foreach (FileSystemInfo child in children)
+            {
+                if (child.Attributes.HasFlag(FileAttributes.ReparsePoint) || child.Name.StartsWith('.') && child is DirectoryInfo) continue;
+                if (child is DirectoryInfo sub)
+                {
+                    if (!SkippedDirectories.Contains(sub.Name)) pending.Push(sub);
+                    continue;
+                }
+                if (++scanned > MaxFilesScanned) break;
+                string relative = Path.GetRelativePath(root, child.FullName).Replace('\\', '/');
+                int rank = RankFileMatch(relative, child.Name, needle);
+                if (rank >= 0) matches.Add((rank, relative));
+            }
+        }
+
+        return matches
+            .OrderBy(match => match.Rank)
+            .ThenBy(match => match.Path.Count(character => character == '/'))
+            .ThenBy(match => match.Path, StringComparer.OrdinalIgnoreCase)
+            .Take(limit)
+            .Select(match => match.Path)
+            .ToArray();
+    }
+
+    private static int RankFileMatch(string relativePath, string name, string needle)
+    {
+        if (needle.Length == 0) return 3;
+        if (name.StartsWith(needle, StringComparison.OrdinalIgnoreCase)) return 0;
+        if (name.Contains(needle, StringComparison.OrdinalIgnoreCase)) return 1;
+        if (relativePath.Contains(needle, StringComparison.OrdinalIgnoreCase)) return 2;
+        return -1;
+    }
+
     private static bool IsHidden(DirectoryInfo directory) =>
         directory.Name.StartsWith('.') || directory.Attributes.HasFlag(FileAttributes.Hidden);
     private static string WithSeparator(string path) => Path.TrimEndingDirectorySeparator(path) + Path.DirectorySeparatorChar;

@@ -240,6 +240,26 @@ public sealed class WebRobustnessTests : IDisposable
         WorkspaceRootScope.CurrentOrProcessDirectory().Should().Be(Directory.GetCurrentDirectory());
     }
 
+    [Fact]
+    public void FileSearch_RanksNameMatchesAndSkipsBuildOutput()
+    {
+        string workspace = Path.Combine(_directory, "repo");
+        foreach (string file in new[] { "src/app.js", "src/lib/apply.cs", "docs/readme-app.md", "node_modules/app/index.js", "bin/app.dll", ".git/app" })
+        {
+            string path = Path.Combine(workspace, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "x");
+        }
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["STEMCODE_WORKSPACE_ROOTS"] = _directory })
+            .Build();
+        WorkspaceBrowser browser = new(configuration);
+
+        browser.SearchFiles(workspace, "app").Should().Equal("src/app.js", "src/lib/apply.cs", "docs/readme-app.md");
+        browser.SearchFiles(workspace, "lib/").Should().Equal("src/lib/apply.cs");
+        browser.Invoking(item => item.SearchFiles(Path.GetTempPath(), "app")).Should().Throw<UnauthorizedAccessException>();
+    }
+
     private WebStateStore CreateStore()
     {
         Directory.CreateDirectory(_directory);
