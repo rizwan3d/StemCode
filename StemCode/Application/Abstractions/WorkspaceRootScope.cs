@@ -14,6 +14,14 @@ public static class WorkspaceRootScope
 
     public static string? Current => CurrentRoot.Value;
 
+    /// <summary>
+    /// The scoped workspace root when one is active, otherwise the process current
+    /// directory. Hosts that serve several workspaces from one process (the SDK,
+    /// the web host) enter a scope per call, so code that would otherwise read the
+    /// global current directory resolves the session's workspace instead.
+    /// </summary>
+    public static string CurrentOrProcessDirectory() => CurrentRoot.Value ?? Directory.GetCurrentDirectory();
+
     public static IDisposable Enter(string workspaceRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);

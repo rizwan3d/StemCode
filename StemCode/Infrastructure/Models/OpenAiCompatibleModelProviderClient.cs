@@ -582,7 +582,7 @@ internal sealed class OpenAiCompatibleModelProviderClient : IModelProviderClient
                 "X-Project",
                 _providerRequestProjectHeaderProvider?.GetProjectName() ??
                 configuredProjectName ??
-                ProviderRequestProjectHeaderProvider.ResolveProjectName(Directory.GetCurrentDirectory()));
+                ProviderRequestProjectHeaderProvider.ResolveProjectName(StemCode.Application.Abstractions.WorkspaceRootScope.CurrentOrProcessDirectory()));
         }
     }
 

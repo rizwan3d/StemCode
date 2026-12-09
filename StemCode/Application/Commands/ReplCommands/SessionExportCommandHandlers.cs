@@ -269,7 +269,7 @@ internal sealed class ShareCommandHandler : IReplCommandHandler
                         $"StemCode session {context.Session.SectionId[..8]}",
                         filePath
                     ],
-                    WorkingDirectory: Directory.GetCurrentDirectory(),
+                    WorkingDirectory: StemCode.Application.Abstractions.WorkspaceRootScope.CurrentOrProcessDirectory(),
                     MaxOutputCharacters: 4000),
                 cancellationToken);
 
@@ -377,7 +377,7 @@ internal sealed class CopyCommandHandler : IReplCommandHandler
                         command.FileName,
                         command.Arguments,
                         StandardInput: text,
-                        WorkingDirectory: Directory.GetCurrentDirectory(),
+                        WorkingDirectory: StemCode.Application.Abstractions.WorkspaceRootScope.CurrentOrProcessDirectory(),
                         MaxOutputCharacters: 1000),
                     cancellationToken);
                 if (result.ExitCode == 0)

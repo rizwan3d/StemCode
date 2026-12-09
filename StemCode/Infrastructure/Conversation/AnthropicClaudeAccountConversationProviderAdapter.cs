@@ -52,7 +52,7 @@ internal sealed class AnthropicClaudeAccountConversationProviderAdapter : IConve
             "claude",
             BuildArguments(request),
             StandardInput: BuildPrompt(request),
-            WorkingDirectory: Environment.CurrentDirectory,
+            WorkingDirectory: StemCode.Application.Abstractions.WorkspaceRootScope.CurrentOrProcessDirectory(),
             MaxOutputCharacters: MaxProcessOutputCharacters);
 
         ProcessExecutionResult result;

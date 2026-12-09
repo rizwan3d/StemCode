@@ -2080,7 +2080,7 @@ public sealed class ReplSessionContext
     private static string NormalizeWorkspacePath(string? workspacePath)
     {
         string normalized = string.IsNullOrWhiteSpace(workspacePath)
-            ? Directory.GetCurrentDirectory()
+            ? StemCode.Application.Abstractions.WorkspaceRootScope.CurrentOrProcessDirectory()
             : workspacePath.Trim();
 
         return Path.GetFullPath(normalized);

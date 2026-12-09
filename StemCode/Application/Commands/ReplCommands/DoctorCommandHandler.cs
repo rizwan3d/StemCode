@@ -92,7 +92,7 @@ internal sealed class DoctorCommandHandler : IReplCommandHandler
     private static void AppendWorkspaceInfo(StringBuilder report, ReplCommandContext context)
     {
         report.AppendLine("── Workspace ──");
-        report.AppendLine($"  Current Directory:  {Directory.GetCurrentDirectory()}");
+        report.AppendLine($"  Current Directory:  {StemCode.Application.Abstractions.WorkspaceRootScope.CurrentOrProcessDirectory()}");
         report.AppendLine($"  Workspace Path:     {context.Session.WorkspacePath}");
 
         string stemcodeDir = Path.Combine(context.Session.WorkspacePath, ".stemcode");

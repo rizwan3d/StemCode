@@ -53,7 +53,7 @@ internal sealed class WindowsSandboxSetupBootstrapper : IWindowsSandboxSetupBoot
         return new WindowsSandboxSetupPayload
         {
             StemCodeHome = WindowsSandboxPaths.ResolveAppHome(),
-            CommandCwd = Directory.GetCurrentDirectory(),
+            CommandCwd = StemCode.Application.Abstractions.WorkspaceRootScope.CurrentOrProcessDirectory(),
             RealUser = Environment.UserName,
             SandboxUsernames =
             [

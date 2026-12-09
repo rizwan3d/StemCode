@@ -1,3 +1,4 @@
+using StemCode.Application.Abstractions;
 using StemCode.Application.Backend;
 using StemCode.Application.Models;
 using StemCode.Sdk.Events;
@@ -35,15 +36,29 @@ public sealed class StemCodeClient : IAsyncDisposable
 {
     private readonly StemCodeBackend _backend;
     private readonly HeadlessUiBridge _uiBridge;
+    private readonly string? _workspaceRoot;
     private bool _initialized;
 
     internal StemCodeClient(
         StemCodeBackend backend,
-        IAgentInteractionHandler? interactionHandler)
+        IAgentInteractionHandler? interactionHandler,
+        string? workspaceRoot = null)
     {
         _backend = backend ?? throw new ArgumentNullException(nameof(backend));
         _uiBridge = new HeadlessUiBridge(this, interactionHandler);
+        _workspaceRoot = string.IsNullOrWhiteSpace(workspaceRoot) ? null : Path.GetFullPath(workspaceRoot.Trim());
     }
+
+    /// <summary>
+    /// Scopes the call to the configured workspace so host configuration, git
+    /// probes, MCP servers, and exports resolve that workspace instead of the
+    /// process current directory. Lets one process host clients for several
+    /// workspaces at once. The scope flows into awaited work and is restored on exit.
+    /// </summary>
+    private IDisposable? EnterWorkspace() =>
+        _workspaceRoot is not null && WorkspaceRootScope.Current is null
+            ? WorkspaceRootScope.Enter(_workspaceRoot)
+            : null;
 
     /// <summary>Raised when the agent emits intermediate reasoning text.</summary>
     public event EventHandler<AssistantReasoningEventArgs>? ReasoningReceived;
@@ -79,6 +94,7 @@ public sealed class StemCodeClient : IAsyncDisposable
     /// </summary>
     public async Task<StemCodeSession> InitializeAsync(CancellationToken cancellationToken = default)
     {
+        using IDisposable? workspace = EnterWorkspace();
         BackendSessionInfo info = await _backend.InitializeAsync(_uiBridge, cancellationToken)
             .ConfigureAwait(false);
         _initialized = true;
@@ -106,19 +122,21 @@ public sealed class StemCodeClient : IAsyncDisposable
     /// Runs a slash command (for example <c>/model</c> or <c>/profile</c>) against
     /// the current session, mirroring the interactive REPL command surface.
     /// </summary>
-    public Task<BackendCommandResult> RunCommandAsync(
+    public async Task<BackendCommandResult> RunCommandAsync(
         string commandText,
         CancellationToken cancellationToken = default)
     {
         EnsureInitialized();
         ArgumentException.ThrowIfNullOrWhiteSpace(commandText);
 
-        return _backend.RunCommandAsync(commandText, cancellationToken);
+        using IDisposable? workspace = EnterWorkspace();
+        return await _backend.RunCommandAsync(commandText, cancellationToken).ConfigureAwait(false);
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        return _backend.DisposeAsync();
+        using IDisposable? workspace = EnterWorkspace();
+        await _backend.DisposeAsync().ConfigureAwait(false);
     }
 
     internal void RaiseReasoning(string reasoningText)
@@ -174,6 +192,7 @@ public sealed class StemCodeClient : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         ArgumentNullException.ThrowIfNull(attachments);
 
+        using IDisposable? workspace = EnterWorkspace();
         _uiBridge.ResetAssistantMessageChunkTracking();
         ConversationTurnResult result = await _backend.RunTurnAsync(
             prompt,

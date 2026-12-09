@@ -58,7 +58,9 @@ public static class StemCodeHostFactory
         ArgumentNullException.ThrowIfNull(uiBridge);
         ArgumentNullException.ThrowIfNull(runtimeArguments);
 
-        string currentDirectory = Directory.GetCurrentDirectory();
+        // Resolves the scoped session workspace when a multi-workspace host (SDK, web)
+        // entered one, so workspace .stemcode/agent-profile.json settings apply.
+        string currentDirectory = WorkspaceRootScope.CurrentOrProcessDirectory();
         HostApplicationBuilder builder = new(new HostApplicationBuilderSettings
         {
             ApplicationName = "StemCode",

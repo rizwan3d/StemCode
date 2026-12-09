@@ -140,7 +140,7 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
                 "X-Project",
                 _providerRequestProjectHeaderProvider?.GetProjectName() ??
                 configuredProjectName ??
-                ProviderRequestProjectHeaderProvider.ResolveProjectName(Directory.GetCurrentDirectory()));
+                ProviderRequestProjectHeaderProvider.ResolveProjectName(StemCode.Application.Abstractions.WorkspaceRootScope.CurrentOrProcessDirectory()));
         }
 
         httpRequest.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");

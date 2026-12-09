@@ -153,6 +153,12 @@ internal sealed class McpStdioServerClient : IMcpServerClient
         {
             startInfo.WorkingDirectory = _configuration.Cwd;
         }
+        else if (StemCode.Application.Abstractions.WorkspaceRootScope.Current is { } scopedWorkspace)
+        {
+            // Hosts serving several workspaces from one process scope each session;
+            // start the server in that workspace rather than the host's directory.
+            startInfo.WorkingDirectory = scopedWorkspace;
+        }
 
         foreach (string argument in _configuration.Args)
         {

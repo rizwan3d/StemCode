@@ -537,7 +537,7 @@ public sealed class StemCodeClientBuilder
             _autoApproveTools,
             configureServices);
 
-        return new StemCodeClient(backend, _interactionHandler);
+        return new StemCodeClient(backend, _interactionHandler, _workspace);
     }
 
     private StemCodeClientBuilder SetProvider(

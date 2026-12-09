@@ -87,7 +87,7 @@ internal static class SessionCommandSupport
         }
 
         string fileName = $"stemcode-{title}-{session.SectionId[..8]}.{normalizedExtension}";
-        return Path.Combine(Directory.GetCurrentDirectory(), fileName);
+        return Path.Combine(StemCode.Application.Abstractions.WorkspaceRootScope.CurrentOrProcessDirectory(), fileName);
     }
 
     public static string ResolvePath(string path)
