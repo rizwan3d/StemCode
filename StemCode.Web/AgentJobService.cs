@@ -2,51 +2,75 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Threading.Channels;
 using StemCode.Application.Models;
-using StemCode.Domain.Models;
 using StemCode.Sdk;
 
 namespace StemCode.Web;
 
+/// <summary>
+/// Runs StemCode agent turns on the server. Each conversation has its own lane, so
+/// its prompts run in order while different conversations run in parallel up to a
+/// configurable limit. A task waiting for browser input gives up its slot, so it
+/// cannot hold back other conversations. Live agent runtimes are kept between turns
+/// and disposed after they have been idle for a while; the next prompt resumes the
+/// persisted StemCode session.
+/// </summary>
 public sealed class AgentJobService : BackgroundService
 {
-    private readonly Channel<AgentJob> _queue = Channel.CreateUnbounded<AgentJob>(new UnboundedChannelOptions { SingleReader = false, SingleWriter = false });
-    private readonly ConcurrentDictionary<Guid, RuntimeState> _runtimes = new();
-    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _running = new();
-    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Channel<WebStreamNotification>>> _subscribers = new();
+    public const int MaxAttachments = 10;
+    public const long MaxAttachmentBytes = 20 * 1024 * 1024;
+    private const int MaxPendingJobsPerConversation = 5;
     private static readonly JsonSerializerOptions MetricsJson = new(JsonSerializerDefaults.Web);
+    private static readonly TimeSpan EventDrainTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly ConcurrentDictionary<Guid, Lane> _lanes = new();
+    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Channel<WebStreamNotification>>> _subscribers = new();
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly SemaphoreSlim _slots;
+    private readonly TimeSpan _runtimeIdleLifetime;
     private readonly WebStateStore _store;
+    private readonly WorkspaceBrowser? _workspaces;
     private readonly ILogger<AgentJobService> _logger;
 
-    public AgentJobService(WebStateStore store, ILogger<AgentJobService> logger)
+    public AgentJobService(WebStateStore store, ILogger<AgentJobService> logger, IConfiguration? configuration = null, WorkspaceBrowser? workspaces = null)
     {
         _store = store;
         _logger = logger;
+        _workspaces = workspaces;
+        int maxConcurrent = ReadInt(configuration, "STEMCODE_WEB_MAX_CONCURRENT_TASKS", "StemCodeWeb:MaxConcurrentTasks", Math.Max(4, Environment.ProcessorCount), 1, 256);
+        int idleMinutes = ReadInt(configuration, "STEMCODE_WEB_RUNTIME_IDLE_MINUTES", "StemCodeWeb:RuntimeIdleMinutes", 30, 1, 24 * 60);
+        _slots = new SemaphoreSlim(maxConcurrent, maxConcurrent);
+        _runtimeIdleLifetime = TimeSpan.FromMinutes(idleMinutes);
     }
+
+    // ---- Public API --------------------------------------------------------
 
     public async Task EnqueuePromptAsync(Guid conversationId, string prompt, IReadOnlyList<WebAttachmentRequest>? attachments = null)
     {
         IReadOnlyList<ConversationAttachment> normalizedAttachments = NormalizeAttachments(attachments);
+        EnsureNotBusy(conversationId);
         string? attachmentData = normalizedAttachments.Count == 0
             ? null
-            : JsonSerializer.Serialize(normalizedAttachments.Select(item => new { item.Name, item.MediaType }));
+            : JsonSerializer.Serialize(normalizedAttachments.Select(item => new { name = item.Name, mediaType = item.MediaType }), MetricsJson);
         await _store.AppendEventAsync(conversationId, "message", "user", prompt, data: attachmentData);
         await _store.SetStatusAsync(conversationId, "queued");
-        await _queue.Writer.WriteAsync(new AgentJob(conversationId, prompt, false, normalizedAttachments));
+        Enqueue(new AgentJob(conversationId, prompt, false, normalizedAttachments));
         Notify(conversationId);
     }
 
     public async Task EnqueueCommandAsync(Guid conversationId, string command)
     {
+        if (WebCommandPolicy.Reject(command) is { } reason) throw new ArgumentException(reason);
+        EnsureNotBusy(conversationId);
         await _store.AppendEventAsync(conversationId, "message", "user", command, name: "command");
         await _store.SetStatusAsync(conversationId, "queued");
-        await _queue.Writer.WriteAsync(new AgentJob(conversationId, command, true, []));
+        Enqueue(new AgentJob(conversationId, command, true, []));
         Notify(conversationId);
     }
 
     public async Task<bool> ResolveInteractionAsync(Guid conversationId, ResolveInteractionRequest request)
     {
-        if (!_runtimes.TryGetValue(conversationId, out RuntimeState? runtime)) return false;
-        bool resolved = runtime.Interactions.Resolve(request);
+        if (!_lanes.TryGetValue(conversationId, out Lane? lane) || lane.Interactions is not { } interactions) return false;
+        bool resolved = interactions.Resolve(request);
         if (resolved)
         {
             await _store.SetStatusAsync(conversationId, "running");
@@ -67,7 +91,38 @@ public sealed class AgentJobService : BackgroundService
         return true;
     }
 
-    public bool IsActive(Guid conversationId) => _running.ContainsKey(conversationId);
+    public bool IsActive(Guid conversationId) =>
+        _lanes.TryGetValue(conversationId, out Lane? lane) && lane.IsBusy;
+
+    /// <summary>Stops the running job and discards prompts queued behind it.</summary>
+    public async Task<bool> StopConversationAsync(Guid conversationId)
+    {
+        if (!_lanes.TryGetValue(conversationId, out Lane? lane)) return false;
+        CancellationTokenSource? current;
+        int discarded;
+        lock (lane.Sync)
+        {
+            discarded = lane.Pending.Count;
+            lane.Pending.Clear();
+            current = lane.Current;
+        }
+
+        if (current is not null)
+        {
+            try { current.Cancel(); }
+            catch (ObjectDisposedException) { }
+            return true;
+        }
+
+        if (discarded == 0) return false;
+        await SafeAsync(conversationId, async () =>
+        {
+            await _store.AppendEventAsync(conversationId, "status", null, "Execution stopped.", status: "cancelled");
+            await _store.SetStatusAsync(conversationId, "cancelled");
+        });
+        Notify(conversationId);
+        return true;
+    }
 
     /// <summary>
     /// Identifies the settings a live agent runtime was built with. Only values that
@@ -80,6 +135,7 @@ public sealed class AgentJobService : BackgroundService
         {
             settings.Provider, settings.Model, settings.BaseUrl, settings.Profile, settings.ThinkingMode,
             settings.ReasoningEffort, settings.AutoApproveTools, settings.ProductTelemetry, settings.ShowReasoning,
+            settings.OpenAiTransport,
             ApiKey = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(apiKey))),
             Workspace = workspace
         });
@@ -121,17 +177,10 @@ public sealed class AgentJobService : BackgroundService
                """;
     }
 
-    public bool Stop(Guid conversationId)
-    {
-        if (!_running.TryGetValue(conversationId, out CancellationTokenSource? cancellation)) return false;
-        cancellation.Cancel();
-        return true;
-    }
-
     public WebNotificationSubscription Subscribe(Guid conversationId)
     {
         Guid subscriptionId = Guid.NewGuid();
-        Channel<WebStreamNotification> channel = Channel.CreateBounded<WebStreamNotification>(new BoundedChannelOptions(256)
+        Channel<WebStreamNotification> channel = Channel.CreateBounded<WebStreamNotification>(new BoundedChannelOptions(512)
         {
             FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = false
         });
@@ -141,111 +190,259 @@ public sealed class AgentJobService : BackgroundService
         return new WebNotificationSubscription(channel.Reader, () => RemoveSubscriber(conversationId, subscriptionId));
     }
 
+    /// <summary>Stops a conversation's work and releases its runtime before it is deleted.</summary>
     public async Task ForgetAsync(Guid conversationId)
     {
-        Stop(conversationId);
-        if (_runtimes.TryRemove(conversationId, out RuntimeState? runtime)) await runtime.Client.DisposeAsync();
+        if (_lanes.TryRemove(conversationId, out Lane? lane))
+        {
+            CancellationTokenSource? current;
+            lock (lane.Sync)
+            {
+                lane.Removed = true;
+                lane.Pending.Clear();
+                current = lane.Current;
+            }
+            try { current?.Cancel(); }
+            catch (ObjectDisposedException) { }
+
+            try { await lane.PumpTask.WaitAsync(TimeSpan.FromSeconds(15)); }
+            catch (TimeoutException) { _logger.LogWarning("Conversation {ConversationId} did not stop within 15 seconds of being deleted.", conversationId); }
+
+            if (await lane.RuntimeGate.WaitAsync(TimeSpan.FromSeconds(15)))
+            {
+                try
+                {
+                    RuntimeState? runtime = lane.Runtime;
+                    lane.Runtime = null;
+                    if (runtime is not null) await DisposeQuietlyAsync(runtime);
+                }
+                finally { lane.RuntimeGate.Release(); }
+            }
+        }
+
         if (_subscribers.TryRemove(conversationId, out ConcurrentDictionary<Guid, Channel<WebStreamNotification>>? subscribers))
             foreach (Channel<WebStreamNotification> channel in subscribers.Values) channel.Writer.TryComplete();
     }
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    // ---- Hosting -----------------------------------------------------------
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        int workers = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
-        return Task.WhenAll(Enumerable.Range(0, workers).Select(_ => WorkerAsync(stoppingToken)));
+        using PeriodicTimer timer = new(TimeSpan.FromMinutes(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                try { await EvictIdleRuntimesAsync(); }
+                catch (Exception exception) { _logger.LogWarning(exception, "Releasing idle agent runtimes failed."); }
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        foreach (CancellationTokenSource source in _running.Values) source.Cancel();
+        _shutdown.Cancel();
+        Task[] pumps = _lanes.Values.Select(lane => lane.PumpTask).ToArray();
+        try { await Task.WhenAll(pumps).WaitAsync(cancellationToken); }
+        catch (Exception exception) when (exception is OperationCanceledException or TimeoutException)
+        {
+            _logger.LogWarning("Some StemCode tasks did not stop before the shutdown timeout.");
+        }
+
         await base.StopAsync(cancellationToken);
-        foreach (RuntimeState runtime in _runtimes.Values) await runtime.Client.DisposeAsync();
+        foreach (Lane lane in _lanes.Values)
+        {
+            RuntimeState? runtime = lane.Runtime;
+            lane.Runtime = null;
+            if (runtime is not null) await DisposeQuietlyAsync(runtime);
+        }
     }
 
-    private async Task WorkerAsync(CancellationToken stoppingToken)
+    public override void Dispose()
     {
-        await foreach (AgentJob job in _queue.Reader.ReadAllAsync(stoppingToken))
-        {
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            if (!_running.TryAdd(job.ConversationId, linked))
-            {
-                await _queue.Writer.WriteAsync(job, stoppingToken);
-                await Task.Delay(150, stoppingToken);
-                continue;
-            }
+        _shutdown.Dispose();
+        _slots.Dispose();
+        base.Dispose();
+    }
 
-            try { await RunJobAsync(job, linked.Token); }
-            catch (OperationCanceledException)
+    // ---- Lanes -------------------------------------------------------------
+
+    private void EnsureNotBusy(Guid conversationId)
+    {
+        if (_lanes.TryGetValue(conversationId, out Lane? lane) && lane.IsBusy)
+            throw new InvalidOperationException("StemCode is still working on this task. Wait for it to finish, or stop it first.");
+    }
+
+    private void Enqueue(AgentJob job)
+    {
+        if (_shutdown.IsCancellationRequested) throw new InvalidOperationException("The server is shutting down.");
+        while (true)
+        {
+            Lane lane = _lanes.GetOrAdd(job.ConversationId, _ => new Lane());
+            lock (lane.Sync)
             {
-                await AddEventAsync(job.ConversationId, "status", null, linked.IsCancellationRequested ? "Execution stopped." : "Interaction cancelled.", status: "cancelled");
-                await _store.SetStatusAsync(job.ConversationId, "cancelled");
-            }
-            catch (Exception exception)
-            {
-                _logger.LogError(exception, "StemCode web job {ConversationId} failed", job.ConversationId);
-                await AddEventAsync(job.ConversationId, "status", null, exception.Message, status: "error");
-                await _store.SetStatusAsync(job.ConversationId, "failed");
-            }
-            finally
-            {
-                _running.TryRemove(job.ConversationId, out _);
-                Notify(job.ConversationId);
+                if (lane.Removed) continue;
+                if (lane.Pending.Count >= MaxPendingJobsPerConversation)
+                    throw new InvalidOperationException("Too many prompts are queued for this task.");
+                lane.Pending.Enqueue(job);
+                lane.LastUsed = DateTimeOffset.UtcNow;
+                if (!lane.Pumping)
+                {
+                    lane.Pumping = true;
+                    lane.PumpTask = Task.Run(() => PumpAsync(job.ConversationId, lane));
+                }
+                return;
             }
         }
     }
 
-    private async Task RunJobAsync(AgentJob job, CancellationToken cancellationToken)
+    private async Task PumpAsync(Guid id, Lane lane)
     {
-        WebConversation conversation = await _store.GetConversationAsync(job.ConversationId)
+        while (true)
+        {
+            AgentJob job;
+            lock (lane.Sync)
+            {
+                if (lane.Pending.Count == 0 || lane.Removed || _shutdown.IsCancellationRequested)
+                {
+                    lane.Pending.Clear();
+                    lane.Pumping = false;
+                    lane.LastUsed = DateTimeOffset.UtcNow;
+                    return;
+                }
+                job = lane.Pending.Dequeue();
+            }
+
+            try { await RunGuardedAsync(id, lane, job); }
+            catch (Exception exception)
+            {
+                // RunGuardedAsync handles its own failures; this only protects the pump.
+                _logger.LogError(exception, "Unexpected failure while running a StemCode job for {ConversationId}.", id);
+            }
+        }
+    }
+
+    private async Task RunGuardedAsync(Guid id, Lane lane, AgentJob job)
+    {
+        using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        JobSlot slot = new(_slots);
+        lock (lane.Sync)
+        {
+            lane.Current = cancellation;
+            lane.Slot = slot;
+        }
+
+        bool runtimeHeld = false;
+        try
+        {
+            await lane.RuntimeGate.WaitAsync(cancellation.Token);
+            runtimeHeld = true;
+            await slot.AcquireAsync(cancellation.Token);
+            await RunJobAsync(id, lane, job, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            await FinishAsync(id, lane, "cancelled", "cancelled",
+                _shutdown.IsCancellationRequested ? "Execution stopped because the server is shutting down." : "Execution stopped.");
+        }
+        catch (OperationCanceledException)
+        {
+            await FinishAsync(id, lane, "cancelled", "cancelled", "Interaction cancelled.");
+        }
+        catch (Exception exception)
+        {
+            if (await _store.ExistsAsync(id))
+            {
+                _logger.LogError(exception, "StemCode web job {ConversationId} failed", id);
+                await FinishAsync(id, lane, "failed", "error", Describe(exception));
+            }
+            else
+            {
+                _logger.LogDebug(exception, "Conversation {ConversationId} was deleted while its job ran.", id);
+            }
+        }
+        finally
+        {
+            slot.Release();
+            if (runtimeHeld) lane.RuntimeGate.Release();
+            lock (lane.Sync)
+            {
+                lane.Current = null;
+                lane.Slot = null;
+                lane.LastUsed = DateTimeOffset.UtcNow;
+            }
+            Notify(id);
+        }
+    }
+
+    /// <summary>Settles the transcript after a job stopped or failed.</summary>
+    private async Task FinishAsync(Guid id, Lane lane, string conversationStatus, string eventStatus, string message)
+    {
+        if (lane.Runtime is { } runtime)
+        {
+            await DrainEventsAsync(runtime);
+            await SafeAsync(id, () => CompleteAssistantSegmentAsync(id, runtime));
+        }
+
+        await SafeAsync(id, async () =>
+        {
+            await _store.SettleInFlightEventsAsync(id, eventStatus == "error" ? "error" : "cancelled");
+            await _store.AppendEventAsync(id, "status", null, message, status: eventStatus);
+            await _store.SetStatusAsync(id, conversationStatus);
+        });
+    }
+
+    private async Task RunJobAsync(Guid id, Lane lane, AgentJob job, CancellationToken cancellationToken)
+    {
+        WebConversation conversation = await _store.GetConversationAsync(id)
             ?? throw new KeyNotFoundException("Conversation was deleted.");
         (WebSettings settings, string apiKey) = await _store.GetSettingsAsync();
-        await _store.SetStatusAsync(job.ConversationId, "running");
-        Notify(job.ConversationId);
+        if (!settings.OnboardingComplete) throw new InvalidOperationException("Complete provider setup in Settings first.");
+        EnsureWorkspaceAvailable(conversation.Workspace);
 
-        string fingerprint = RuntimeFingerprint(settings, apiKey, conversation.Workspace);
-        RuntimeState runtime = await GetRuntimeAsync(job.ConversationId, conversation, settings, apiKey, fingerprint, cancellationToken);
+        await _store.SetStatusAsync(id, "running");
+        Notify(id);
+
+        RuntimeState runtime = await GetRuntimeAsync(id, lane, conversation, settings, apiKey, cancellationToken);
+        await DrainEventsAsync(runtime);
+        runtime.ActiveAssistantSequence = null;
+        runtime.ActiveAssistantText = string.Empty;
+        runtime.ToolSequences.Clear();
 
         if (job.IsCommand)
         {
             var result = await runtime.Client.RunCommandAsync(job.Content, cancellationToken);
+            await DrainEventsAsync(runtime);
+            await CompleteAssistantSegmentAsync(id, runtime);
             runtime.SessionId = result.SessionInfo.SessionId;
             await _store.UpdateAvailableModelsAsync(settings.Provider, result.SessionInfo.ModelId, result.SessionInfo.AvailableModelIds);
-            await AddEventAsync(
-                job.ConversationId,
-                "message",
-                "assistant",
-                result.CommandResult.Message ?? "Command completed.",
-                name: "command-result");
-            await AddEventAsync(
-                job.ConversationId,
-                "status",
-                null,
-                $"{result.SessionInfo.ProviderName} · {result.SessionInfo.ModelId} · {result.SessionInfo.AgentProfileName}",
-                name: "session");
+            string severity = result.CommandResult.FeedbackKind.ToString().ToLowerInvariant();
+            await AddEventAsync(id, "message", "assistant", result.CommandResult.Message ?? "Command completed.",
+                name: "command-result", status: severity is "error" ? "error" : "complete");
+            await AddEventAsync(id, "status", null,
+                $"{result.SessionInfo.ProviderName} · {result.SessionInfo.ModelId} · {result.SessionInfo.AgentProfileName}", name: "session");
         }
         else
         {
-            await DrainEventsAsync(runtime);
-            runtime.ActiveAssistantSequence = null;
-            runtime.ActiveAssistantText = string.Empty;
-            runtime.ToolSequences.Clear();
             string instructions = ComposeInstructions(settings.CustomInstructions, conversation.Instructions);
             string prompt = ApplyInstructions(job.Content, instructions, runtime.SentInstructions);
+            runtime.ObservedAssistantText = false;
             ConversationTurnResult result = await runtime.Client.RunTurnAsync(prompt, job.Attachments, cancellationToken);
             runtime.SentInstructions = instructions;
             await DrainEventsAsync(runtime);
 
             if (runtime.ActiveAssistantSequence is not null)
             {
-                await CompleteAssistantSegmentAsync(job.ConversationId, runtime);
+                await CompleteAssistantSegmentAsync(id, runtime);
             }
-            else if (!string.IsNullOrWhiteSpace(result.ResponseText))
+            else if (!string.IsNullOrWhiteSpace(result.ResponseText) && !runtime.ObservedAssistantText)
             {
-                await AddEventAsync(job.ConversationId, "message", "assistant", result.ResponseText);
+                await AddEventAsync(id, "message", "assistant", result.ResponseText);
             }
             if (result.Metrics is { } metrics)
             {
-                await AddEventAsync(job.ConversationId, "metrics", null, JsonSerializer.Serialize(new
+                await AddEventAsync(id, "metrics", null, JsonSerializer.Serialize(new
                 {
                     elapsedMs = (long)metrics.Elapsed.TotalMilliseconds,
                     inputTokens = metrics.EstimatedInputTokens,
@@ -258,29 +455,62 @@ public sealed class AgentJobService : BackgroundService
                     model = metrics.ModelId
                 }, MetricsJson));
             }
-            Notify(job.ConversationId);
         }
 
-        await _store.SetStatusAsync(job.ConversationId, "idle", runtime.SessionId);
-        Notify(job.ConversationId);
+        await _store.SettleInFlightEventsAsync(id, "cancelled");
+        await _store.SetStatusAsync(id, "idle", runtime.SessionId);
+        Notify(id);
     }
 
-    private async Task<RuntimeState> GetRuntimeAsync(Guid id, WebConversation conversation, WebSettings settings, string apiKey, string fingerprint, CancellationToken cancellationToken)
+    private void EnsureWorkspaceAvailable(string workspace)
     {
-        if (_runtimes.TryGetValue(id, out RuntimeState? existing) && existing.Fingerprint == fingerprint) return existing;
-        if (existing is not null)
+        if (!Directory.Exists(workspace))
+            throw new InvalidOperationException($"The workspace '{workspace}' no longer exists on the server.");
+        if (_workspaces is not null && !_workspaces.IsAllowed(workspace))
+            throw new InvalidOperationException($"The workspace '{workspace}' is outside the server's configured workspace roots.");
+    }
+
+    // ---- Runtimes ----------------------------------------------------------
+
+    private async Task<RuntimeState> GetRuntimeAsync(Guid id, Lane lane, WebConversation conversation, WebSettings settings, string apiKey, CancellationToken cancellationToken)
+    {
+        string fingerprint = RuntimeFingerprint(settings, apiKey, conversation.Workspace);
+        if (lane.Runtime is { } existing)
         {
-            _runtimes.TryRemove(id, out _);
-            await existing.Client.DisposeAsync();
+            if (existing.Fingerprint == fingerprint) return existing;
+            lane.Runtime = null;
+            // Keep the conversation's StemCode session: a settings change starts a
+            // new runtime that resumes the same session with the new settings.
+            conversation.SessionId = existing.SessionId ?? conversation.SessionId;
+            await DisposeQuietlyAsync(existing);
         }
 
-        WebInteractionHandler interactions = new(
-            id,
-            _store,
-            () => Notify(id));
+        RuntimeState runtime;
+        string? resume = conversation.SessionId;
+        try
+        {
+            runtime = await CreateRuntimeAsync(id, lane, conversation.Workspace, resume, settings, apiKey, fingerprint, cancellationToken);
+        }
+        catch (Exception exception) when (resume is not null && exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(exception, "Could not resume StemCode session {SessionId} for {ConversationId}; starting a new session.", resume, id);
+            await _store.ClearSessionAsync(id);
+            await AddEventAsync(id, "status", null,
+                "The previous agent session could not be resumed, so a new one was started. Earlier messages stay visible here but are not in the agent's context.",
+                "warning", status: "warning");
+            runtime = await CreateRuntimeAsync(id, lane, conversation.Workspace, null, settings, apiKey, fingerprint, cancellationToken);
+        }
+
+        lane.Runtime = runtime;
+        return runtime;
+    }
+
+    private async Task<RuntimeState> CreateRuntimeAsync(Guid id, Lane lane, string workspace, string? resumeSessionId, WebSettings settings, string apiKey, string fingerprint, CancellationToken cancellationToken)
+    {
+        WebInteractionHandler interactions = new(id, _store, () => Notify(id), () => lane.Slot, _logger);
         StemCodeClientBuilder builder = StemCodeClient.CreateBuilder()
-            .UseProvider(CreateProfile(settings), apiKey, settings.Model)
-            .WithWorkspace(conversation.Workspace)
+            .UseProvider(WebProviders.CreateProfile(settings), apiKey, settings.Model)
+            .WithWorkspace(workspace)
             .WithProfile(settings.Profile)
             .WithThinkingMode(settings.ThinkingMode)
             .WithReasoningEffort(settings.ReasoningEffort)
@@ -289,34 +519,74 @@ public sealed class AgentJobService : BackgroundService
 
         if (settings.AutoApproveTools) builder.AutoApproveTools();
         if (settings.ProductTelemetry) builder.EnableProductTelemetry();
-        if (!string.IsNullOrWhiteSpace(conversation.SessionId)) builder.ResumeSession(conversation.SessionId);
+        if (!string.IsNullOrWhiteSpace(resumeSessionId)) builder.ResumeSession(resumeSessionId);
 
         StemCodeClient client = builder.Build();
         RuntimeState runtime = new(client, fingerprint, interactions);
         WireEvents(id, runtime, settings.ShowReasoning);
-        StemCodeSession session = await client.InitializeAsync(cancellationToken);
+        // Session start can already ask questions (for example during resume).
+        lane.Interactions = interactions;
+        StemCodeSession session;
+        try
+        {
+            session = await client.InitializeAsync(cancellationToken);
+        }
+        catch
+        {
+            await DisposeQuietlyAsync(runtime);
+            throw;
+        }
+
         runtime.SessionId = session.SessionId;
-        _runtimes[id] = runtime;
         await _store.UpdateAvailableModelsAsync(settings.Provider, session.ModelId, session.AvailableModelIds);
         await AddEventAsync(id, "status", null, $"{session.ProviderName} · {session.ModelId} · {session.AgentProfileName}", name: "session");
         return runtime;
     }
 
-    private static AgentProviderProfile CreateProfile(WebSettings settings)
+    private async Task EvictIdleRuntimesAsync()
     {
-        if (!Enum.TryParse(settings.Provider, true, out ProviderKind provider))
-            throw new InvalidOperationException($"Unknown provider '{settings.Provider}'.");
-        string? baseUrl = string.IsNullOrWhiteSpace(settings.BaseUrl) ? provider.GetManagedBaseUrl() : settings.BaseUrl;
-        return new AgentProviderProfile(provider, baseUrl, OpenAiTransport.ChatCompletions);
+        DateTimeOffset cutoff = DateTimeOffset.UtcNow - _runtimeIdleLifetime;
+        foreach ((Guid id, Lane lane) in _lanes)
+        {
+            if (lane.IsBusy || lane.LastUsed > cutoff) continue;
+            if (!await lane.RuntimeGate.WaitAsync(0)) continue;
+            RuntimeState? runtime;
+            try
+            {
+                lock (lane.Sync)
+                {
+                    if (lane.IsBusy || lane.LastUsed > cutoff) continue;
+                    runtime = lane.Runtime;
+                    lane.Runtime = null;
+                    lane.Removed = true;
+                    _lanes.TryRemove(new KeyValuePair<Guid, Lane>(id, lane));
+                }
+                if (runtime is not null)
+                {
+                    _logger.LogDebug("Releasing idle agent runtime for {ConversationId}.", id);
+                    await DisposeQuietlyAsync(runtime);
+                }
+            }
+            finally { lane.RuntimeGate.Release(); }
+        }
     }
+
+    private async Task DisposeQuietlyAsync(RuntimeState runtime)
+    {
+        runtime.Interactions.CancelAll();
+        try { await runtime.Client.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30)); }
+        catch (Exception exception) { _logger.LogWarning(exception, "Disposing an agent runtime failed."); }
+    }
+
+    // ---- Agent events ------------------------------------------------------
 
     private void WireEvents(Guid id, RuntimeState runtime, bool showReasoning)
     {
         runtime.Client.AssistantMessageChunkReceived += (_, args) => QueueAssistantChunk(id, runtime, args.Text);
         runtime.Client.ReasoningReceived += (_, args) =>
         {
-            if (showReasoning)
-                QueueEvent(runtime, async () =>
+            if (showReasoning && !string.IsNullOrWhiteSpace(args.ReasoningText))
+                QueueEvent(id, runtime, async () =>
                 {
                     await CompleteAssistantSegmentAsync(id, runtime);
                     await AddEventAsync(id, "reasoning", "assistant", args.ReasoningText);
@@ -325,7 +595,7 @@ public sealed class AgentJobService : BackgroundService
         runtime.Client.ToolCallsStarted += (_, args) =>
         {
             foreach (ConversationToolCall call in args.ToolCalls)
-                QueueEvent(runtime, async () =>
+                QueueEvent(id, runtime, async () =>
                 {
                     await CompleteAssistantSegmentAsync(id, runtime);
                     WebEvent item = await AddEventAsync(id, "tool", null, call.ArgumentsJson, call.Name, call.Id, "running");
@@ -335,15 +605,16 @@ public sealed class AgentJobService : BackgroundService
         runtime.Client.ToolResultsReceived += (_, args) =>
         {
             foreach (ToolInvocationResult result in args.Results.Results)
-                QueueEvent(runtime, async () =>
+                QueueEvent(id, runtime, async () =>
                 {
                     await CompleteAssistantSegmentAsync(id, runtime);
                     string status = result.Result.IsSuccess ? "complete" : "error";
+                    string display = TruncateToolOutput(result.ToDisplayText());
                     if (runtime.ToolSequences.TryGetValue(result.ToolCallId, out long sequence))
                     {
                         await _store.UpdateEventAsync(id, sequence, item =>
                         {
-                            item.Result = result.ToDisplayText();
+                            item.Result = display;
                             item.Status = status;
                             return item;
                         });
@@ -351,32 +622,47 @@ public sealed class AgentJobService : BackgroundService
                     }
                     else
                     {
-                        await AddEventAsync(id, "tool-result", null, result.ToDisplayText(), result.ToolName, result.ToolCallId, status);
+                        await AddEventAsync(id, "tool-result", null, display, result.ToolName, result.ToolCallId, status);
                     }
                 });
         };
-        runtime.Client.ExecutionPlanUpdated += (_, args) => QueueEvent(runtime, async () =>
+        runtime.Client.ExecutionPlanUpdated += (_, args) => QueueEvent(id, runtime, async () =>
         {
             await CompleteAssistantSegmentAsync(id, runtime);
-            await AddEventAsync(id, "plan", null, JsonSerializer.Serialize(args.Progress));
+            await AddEventAsync(id, "plan", null, JsonSerializer.Serialize(args.Progress, MetricsJson));
         });
-        runtime.Client.ProviderRetry += (_, args) => QueueEvent(runtime, async () =>
+        runtime.Client.ProviderRetry += (_, args) => QueueEvent(id, runtime, async () =>
         {
             await CompleteAssistantSegmentAsync(id, runtime);
-            await AddEventAsync(id, "status", null, JsonSerializer.Serialize(args.Progress), "retry");
+            await AddEventAsync(id, "status", null, DescribeRetry(args.Progress), "retry", status: "warning");
         });
-        runtime.Client.StatusMessage += (_, args) => QueueEvent(runtime, async () =>
+        runtime.Client.StatusMessage += (_, args) => QueueEvent(id, runtime, async () =>
         {
+            if (string.IsNullOrWhiteSpace(args.Message)) return;
             await CompleteAssistantSegmentAsync(id, runtime);
             string severity = args.Severity.ToString().ToLowerInvariant();
             await AddEventAsync(id, "status", null, args.Message, severity, status: severity);
         });
     }
 
+    private const int MaxToolOutputCharacters = 200_000;
+
+    /// <summary>Keeps very large tool output from bloating the transcript and every browser snapshot.</summary>
+    public static string TruncateToolOutput(string text) =>
+        text.Length <= MaxToolOutputCharacters
+            ? text
+            : text[..MaxToolOutputCharacters] + $"\n\n… output truncated ({text.Length - MaxToolOutputCharacters:N0} more characters).";
+
+    private static string DescribeRetry(ProviderRetryProgress progress) =>
+        string.IsNullOrWhiteSpace(progress.Reason)
+            ? $"Retrying the provider request (attempt {progress.Attempt} of {progress.MaxAttempts})."
+            : $"Retrying the provider request (attempt {progress.Attempt} of {progress.MaxAttempts}): {progress.Reason}";
+
     private void QueueAssistantChunk(Guid id, RuntimeState runtime, string chunk)
     {
         if (string.IsNullOrEmpty(chunk)) return;
-        QueueEvent(runtime, async () =>
+        runtime.ObservedAssistantText = true;
+        QueueEvent(id, runtime, async () =>
         {
             if (runtime.ActiveAssistantSequence is not long sequence)
             {
@@ -388,41 +674,48 @@ public sealed class AgentJobService : BackgroundService
             runtime.ActiveAssistantText += chunk;
             string text = runtime.ActiveAssistantText;
             await _store.UpdateEventAsync(id, sequence, item => { item.Content = text; return item; }, persist: false);
-            // Publish the accumulated text instead of only the latest token. This
-            // keeps the browser update idempotent if an SSE snapshot and a live
-            // update cross while either side is catching up.
             Publish(id, new WebStreamNotification("assistant-delta", sequence, text));
         });
     }
 
-    private static void QueueEvent(RuntimeState runtime, Func<Task> action)
+    /// <summary>
+    /// Chains event handling so the transcript keeps the agent's order. A failing
+    /// step is logged and does not poison the chain for later events or turns.
+    /// </summary>
+    private void QueueEvent(Guid id, RuntimeState runtime, Func<Task> action)
     {
         lock (runtime.EventGate)
-            runtime.PendingEvents = RunAfterAsync(runtime.PendingEvents, action);
+            runtime.PendingEvents = RunAfterAsync(runtime.PendingEvents, id, action);
     }
 
-    private static async Task RunAfterAsync(Task previous, Func<Task> action)
+    private async Task RunAfterAsync(Task previous, Guid id, Func<Task> action)
     {
-        await previous;
-        await action();
+        try { await previous; }
+        catch { /* already logged by the step that failed */ }
+        await SafeAsync(id, action);
     }
 
-    private static Task DrainEventsAsync(RuntimeState runtime)
+    private async Task DrainEventsAsync(RuntimeState runtime)
     {
-        lock (runtime.EventGate) return runtime.PendingEvents;
+        Task pending;
+        lock (runtime.EventGate) pending = runtime.PendingEvents;
+        try { await pending.WaitAsync(EventDrainTimeout); }
+        catch (TimeoutException) { _logger.LogWarning("Timed out waiting for agent events to be recorded."); }
+        catch (Exception exception) { _logger.LogDebug(exception, "An agent event failed to record."); }
     }
 
     private async Task CompleteAssistantSegmentAsync(Guid id, RuntimeState runtime)
     {
         if (runtime.ActiveAssistantSequence is not long sequence) return;
+        string text = runtime.ActiveAssistantText;
+        runtime.ActiveAssistantSequence = null;
+        runtime.ActiveAssistantText = string.Empty;
         await _store.UpdateEventAsync(id, sequence, item =>
         {
-            item.Content = runtime.ActiveAssistantText;
+            item.Content = text;
             item.Status = "complete";
             return item;
         });
-        runtime.ActiveAssistantSequence = null;
-        runtime.ActiveAssistantText = string.Empty;
         Notify(id, sequence);
     }
 
@@ -432,6 +725,15 @@ public sealed class AgentJobService : BackgroundService
         Notify(id, item.Sequence);
         return item;
     }
+
+    private async Task SafeAsync(Guid id, Func<Task> action)
+    {
+        try { await action(); }
+        catch (KeyNotFoundException) { /* the conversation was deleted */ }
+        catch (Exception exception) { _logger.LogWarning(exception, "Recording an update for {ConversationId} failed.", id); }
+    }
+
+    // ---- Notifications -----------------------------------------------------
 
     private void Notify(Guid id, long sequence = 0) =>
         Publish(id, new WebStreamNotification("snapshot", sequence));
@@ -449,32 +751,92 @@ public sealed class AgentJobService : BackgroundService
         if (subscribers.IsEmpty) _subscribers.TryRemove(new KeyValuePair<Guid, ConcurrentDictionary<Guid, Channel<WebStreamNotification>>>(conversationId, subscribers));
     }
 
-    private static IReadOnlyList<ConversationAttachment> NormalizeAttachments(IReadOnlyList<WebAttachmentRequest>? attachments)
+    // ---- Helpers -----------------------------------------------------------
+
+    public static IReadOnlyList<ConversationAttachment> NormalizeAttachments(IReadOnlyList<WebAttachmentRequest>? attachments)
     {
         if (attachments is null || attachments.Count == 0) return [];
-        if (attachments.Count > 10) throw new ArgumentException("A message can contain at most 10 attachments.");
+        if (attachments.Count > MaxAttachments) throw new ArgumentException($"A message can contain at most {MaxAttachments} attachments.");
 
         List<ConversationAttachment> result = [];
         long totalBytes = 0;
         foreach (WebAttachmentRequest attachment in attachments)
         {
-            if (string.IsNullOrWhiteSpace(attachment.Name) || string.IsNullOrWhiteSpace(attachment.MediaType) || string.IsNullOrWhiteSpace(attachment.ContentBase64))
+            if (attachment is null || string.IsNullOrWhiteSpace(attachment.Name) || string.IsNullOrWhiteSpace(attachment.MediaType) || string.IsNullOrWhiteSpace(attachment.ContentBase64))
                 throw new ArgumentException("Each attachment requires a name, media type, and content.");
             byte[] bytes;
             try { bytes = Convert.FromBase64String(attachment.ContentBase64); }
             catch (FormatException) { throw new ArgumentException($"Attachment '{attachment.Name}' is not valid base64."); }
             totalBytes += bytes.LongLength;
-            if (totalBytes > 20 * 1024 * 1024) throw new ArgumentException("Attachments may not exceed 20 MB per message.");
+            if (totalBytes > MaxAttachmentBytes) throw new ArgumentException("Attachments may not exceed 20 MB per message.");
+            string name = Path.GetFileName(attachment.Name.Trim());
+            if (name.Length is 0 or > 255) throw new ArgumentException("Attachment names must be 1–255 characters.");
+            string mediaType = attachment.MediaType.Trim();
             string? text = attachment.TextContent;
-            if (text is null && (attachment.MediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase) ||
-                                 attachment.MediaType is "application/json" or "application/xml" or "application/javascript"))
+            if (text is null && (mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase) ||
+                                 mediaType is "application/json" or "application/xml" or "application/javascript"))
                 text = System.Text.Encoding.UTF8.GetString(bytes);
-            result.Add(new ConversationAttachment(attachment.Name, attachment.MediaType, attachment.ContentBase64, text));
+            result.Add(new ConversationAttachment(name, mediaType, attachment.ContentBase64, text));
         }
         return result;
     }
 
+    private static string Describe(Exception exception)
+    {
+        Exception root = exception is AggregateException { InnerExceptions.Count: 1 } aggregate ? aggregate.InnerExceptions[0] : exception;
+        return string.IsNullOrWhiteSpace(root.Message) ? "The task failed." : root.Message;
+    }
+
+    private static int ReadInt(IConfiguration? configuration, string environmentKey, string settingKey, int fallback, int min, int max)
+    {
+        string? value = configuration?[environmentKey] ?? configuration?[settingKey];
+        return int.TryParse(value, out int parsed) ? Math.Clamp(parsed, min, max) : fallback;
+    }
+
     private sealed record AgentJob(Guid ConversationId, string Content, bool IsCommand, IReadOnlyList<ConversationAttachment> Attachments);
+
+    private sealed class Lane
+    {
+        public object Sync { get; } = new();
+        public Queue<AgentJob> Pending { get; } = new();
+        public SemaphoreSlim RuntimeGate { get; } = new(1, 1);
+        public bool Pumping { get; set; }
+        public bool Removed { get; set; }
+        public Task PumpTask { get; set; } = Task.CompletedTask;
+        public CancellationTokenSource? Current { get; set; }
+        public JobSlot? Slot { get; set; }
+        public RuntimeState? Runtime { get; set; }
+        public WebInteractionHandler? Interactions { get; set; }
+        public DateTimeOffset LastUsed { get; set; } = DateTimeOffset.UtcNow;
+        public bool IsBusy
+        {
+            get { lock (Sync) return Pumping || Current is not null || Pending.Count > 0; }
+        }
+    }
+
+    /// <summary>One unit of the server-wide concurrency limit, released while a job waits for input.</summary>
+    private sealed class JobSlot(SemaphoreSlim semaphore)
+    {
+        private readonly object _sync = new();
+        private bool _held;
+
+        public async Task AcquireAsync(CancellationToken cancellationToken)
+        {
+            await semaphore.WaitAsync(cancellationToken);
+            lock (_sync) _held = true;
+        }
+
+        public void Release()
+        {
+            lock (_sync)
+            {
+                if (!_held) return;
+                _held = false;
+            }
+            semaphore.Release();
+        }
+    }
+
     private sealed class RuntimeState(StemCodeClient client, string fingerprint, WebInteractionHandler interactions)
     {
         public StemCodeClient Client { get; } = client;
@@ -484,6 +846,7 @@ public sealed class AgentJobService : BackgroundService
         public string? SentInstructions { get; set; }
         public long? ActiveAssistantSequence { get; set; }
         public string ActiveAssistantText { get; set; } = string.Empty;
+        public bool ObservedAssistantText { get; set; }
         public object EventGate { get; } = new();
         public Task PendingEvents { get; set; } = Task.CompletedTask;
         public Dictionary<string, long> ToolSequences { get; } = new(StringComparer.Ordinal);
@@ -494,62 +857,79 @@ public sealed class AgentJobService : BackgroundService
         private readonly Guid _conversationId;
         private readonly WebStateStore _store;
         private readonly Action _notify;
+        private readonly Func<JobSlot?> _slot;
+        private readonly ILogger _logger;
         private readonly ConcurrentDictionary<string, PendingInteraction> _pending = new(StringComparer.Ordinal);
 
-        public WebInteractionHandler(Guid conversationId, WebStateStore store, Action notify)
+        public WebInteractionHandler(Guid conversationId, WebStateStore store, Action notify, Func<JobSlot?> slot, ILogger logger)
         {
             _conversationId = conversationId;
             _store = store;
             _notify = notify;
+            _slot = slot;
+            _logger = logger;
         }
 
         public async Task<T> ProvideSelectionAsync<T>(SelectionPromptRequest<T> request, CancellationToken cancellationToken)
         {
+            if (request.Options.Count == 0) throw new InvalidOperationException("The selection prompt has no options.");
             string requestId = Guid.NewGuid().ToString("N");
-            TaskCompletionSource<InteractionResolution> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            PendingInteraction pending = new(completion, request.AllowCancellation);
+            PendingInteraction pending = new(request.AllowCancellation);
             _pending[requestId] = pending;
-            var options = request.Options.Select((option, index) => new
-            {
-                id = index.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                option.Label,
-                option.Description,
-                option.Section
-            }).ToArray();
-            WebEvent item = await _store.AppendEventAsync(
-                _conversationId,
-                "interaction",
-                null,
-                request.Title,
-                "selection",
-                JsonSerializer.Serialize(new { requestId, request.Description, request.DefaultIndex, request.AllowCancellation, options }),
-                "pending");
-            pending.Sequence = item.Sequence;
-            await _store.SetStatusAsync(_conversationId, "waiting-input");
-            _notify();
-
-            using CancellationTokenRegistration registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
             try
             {
-                InteractionResolution resolution = request.AutoSelectAfter is { } delay
-                    ? await completion.Task.WaitAsync(delay, cancellationToken)
-                    : await completion.Task;
-                if (resolution.Cancel) throw new OperationCanceledException("Interaction cancelled by the user.", cancellationToken);
-                if (!int.TryParse(resolution.OptionId, out int selected) || selected < 0 || selected >= request.Options.Count)
+                var options = request.Options.Select((option, index) => new
+                {
+                    id = index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    label = option.Label,
+                    description = option.Description,
+                    section = option.Section
+                }).ToArray();
+                WebEvent item = await _store.AppendEventAsync(
+                    _conversationId,
+                    "interaction",
+                    null,
+                    request.Title,
+                    "selection",
+                    JsonSerializer.Serialize(new
+                    {
+                        requestId,
+                        description = request.Description,
+                        defaultIndex = request.DefaultIndex,
+                        allowCancellation = request.AllowCancellation,
+                        options
+                    }, MetricsJson),
+                    "pending");
+                InteractionResolution resolution;
+                try
+                {
+                    resolution = await WaitAsync(pending, request.AutoSelectAfter, cancellationToken);
+                }
+                catch (TimeoutException)
+                {
+                    int fallback = Math.Clamp(request.DefaultIndex, 0, request.Options.Count - 1);
+                    await CompleteAsync(item.Sequence, request.Options[fallback].Label, "complete");
+                    return request.Options[fallback].Value;
+                }
+                catch
+                {
+                    await CompleteAsync(item.Sequence, "Cancelled", "cancelled");
+                    throw;
+                }
+
+                if (resolution.Cancel)
+                {
+                    await CompleteAsync(item.Sequence, "Cancelled", "cancelled");
+                    throw new OperationCanceledException("Interaction cancelled by the user.");
+                }
+                if (!int.TryParse(resolution.OptionId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int selected) ||
+                    selected < 0 || selected >= request.Options.Count)
+                {
+                    await CompleteAsync(item.Sequence, "Cancelled", "cancelled");
                     throw new InvalidOperationException("The selected option is not valid.");
+                }
                 await CompleteAsync(item.Sequence, request.Options[selected].Label, "complete");
                 return request.Options[selected].Value;
-            }
-            catch (TimeoutException)
-            {
-                int selected = Math.Clamp(request.DefaultIndex, 0, request.Options.Count - 1);
-                await CompleteAsync(item.Sequence, request.Options[selected].Label, "complete");
-                return request.Options[selected].Value;
-            }
-            catch
-            {
-                await CompleteAsync(item.Sequence, "Cancelled", "cancelled");
-                throw;
             }
             finally { _pending.TryRemove(requestId, out _); }
         }
@@ -557,34 +937,44 @@ public sealed class AgentJobService : BackgroundService
         public async Task<string> ProvideTextAsync(TextPromptRequest request, bool isSecret, CancellationToken cancellationToken)
         {
             string requestId = Guid.NewGuid().ToString("N");
-            TaskCompletionSource<InteractionResolution> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            PendingInteraction pending = new(completion, request.AllowCancellation);
+            PendingInteraction pending = new(request.AllowCancellation);
             _pending[requestId] = pending;
-            WebEvent item = await _store.AppendEventAsync(
-                _conversationId,
-                "interaction",
-                null,
-                request.Label,
-                isSecret ? "secret" : "text",
-                JsonSerializer.Serialize(new { requestId, request.Description, request.DefaultValue, request.AllowCancellation, isSecret }),
-                "pending");
-            pending.Sequence = item.Sequence;
-            await _store.SetStatusAsync(_conversationId, "waiting-input");
-            _notify();
-
-            using CancellationTokenRegistration registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
             try
             {
-                InteractionResolution resolution = await completion.Task;
-                if (resolution.Cancel) throw new OperationCanceledException("Interaction cancelled by the user.", cancellationToken);
+                WebEvent item = await _store.AppendEventAsync(
+                    _conversationId,
+                    "interaction",
+                    null,
+                    request.Label,
+                    isSecret ? "secret" : "text",
+                    JsonSerializer.Serialize(new
+                    {
+                        requestId,
+                        description = request.Description,
+                        defaultValue = isSecret ? null : request.DefaultValue,
+                        allowCancellation = request.AllowCancellation,
+                        isSecret
+                    }, MetricsJson),
+                    "pending");
+                InteractionResolution resolution;
+                try
+                {
+                    resolution = await WaitAsync(pending, null, cancellationToken);
+                }
+                catch
+                {
+                    await CompleteAsync(item.Sequence, "Cancelled", "cancelled");
+                    throw;
+                }
+
+                if (resolution.Cancel)
+                {
+                    await CompleteAsync(item.Sequence, "Cancelled", "cancelled");
+                    throw new OperationCanceledException("Interaction cancelled by the user.");
+                }
                 string value = resolution.Text ?? request.DefaultValue ?? string.Empty;
                 await CompleteAsync(item.Sequence, isSecret ? "Secret provided" : value, "complete");
                 return value;
-            }
-            catch
-            {
-                await CompleteAsync(item.Sequence, "Cancelled", "cancelled");
-                throw;
             }
             finally { _pending.TryRemove(requestId, out _); }
         }
@@ -596,22 +986,49 @@ public sealed class AgentJobService : BackgroundService
             return pending.Completion.TrySetResult(new InteractionResolution(resolution.OptionId, resolution.Text, resolution.Cancel));
         }
 
-        private async Task CompleteAsync(long sequence, string result, string status)
+        public void CancelAll()
         {
-            await _store.UpdateEventAsync(_conversationId, sequence, item =>
-            {
-                item.Result = result;
-                item.Status = status;
-                return item;
-            });
-            _notify();
+            foreach (PendingInteraction pending in _pending.Values) pending.Completion.TrySetCanceled();
         }
 
-        private sealed class PendingInteraction(TaskCompletionSource<InteractionResolution> completion, bool allowCancellation)
+        /// <summary>Waits for the browser, giving up this job's concurrency slot meanwhile.</summary>
+        private async Task<InteractionResolution> WaitAsync(PendingInteraction pending, TimeSpan? timeout, CancellationToken cancellationToken)
         {
-            public TaskCompletionSource<InteractionResolution> Completion { get; } = completion;
+            await _store.SetStatusAsync(_conversationId, "waiting-input");
+            _notify();
+            JobSlot? slot = _slot();
+            slot?.Release();
+            try
+            {
+                Task<InteractionResolution> wait = pending.Completion.Task.WaitAsync(cancellationToken);
+                return timeout is { } delay ? await wait.WaitAsync(delay, cancellationToken) : await wait;
+            }
+            finally
+            {
+                if (slot is not null) await slot.AcquireAsync(cancellationToken);
+            }
+        }
+
+        private async Task CompleteAsync(long sequence, string result, string status)
+        {
+            try
+            {
+                await _store.UpdateEventAsync(_conversationId, sequence, item =>
+                {
+                    item.Result = result;
+                    item.Status = status;
+                    return item;
+                });
+                _notify();
+            }
+            catch (KeyNotFoundException) { }
+            catch (Exception exception) { _logger.LogWarning(exception, "Recording an interaction result failed."); }
+        }
+
+        private sealed class PendingInteraction(bool allowCancellation)
+        {
+            public TaskCompletionSource<InteractionResolution> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public bool AllowCancellation { get; } = allowCancellation;
-            public long Sequence { get; set; }
         }
         private sealed record InteractionResolution(string? OptionId, string? Text, bool Cancel);
     }

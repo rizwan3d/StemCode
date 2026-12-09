@@ -23,16 +23,13 @@ public sealed class WebModelDiscoveryService
         if (!Enum.TryParse(settings.Provider, true, out ProviderKind provider))
             throw new InvalidOperationException($"Unknown provider '{settings.Provider}'.");
 
-        string credential = string.IsNullOrWhiteSpace(apiKey) && provider is ProviderKind.Ollama or ProviderKind.LmStudio
+        string credential = string.IsNullOrWhiteSpace(apiKey) && !WebProviders.RequiresApiKey(provider)
             ? "local"
             : apiKey;
         if (string.IsNullOrWhiteSpace(credential))
             throw new InvalidOperationException($"An API key is required for {provider.ToDisplayName()}.");
 
-        string? baseUrl = string.IsNullOrWhiteSpace(settings.BaseUrl)
-            ? provider.GetManagedBaseUrl()
-            : settings.BaseUrl;
-        AgentProviderProfile profile = new(provider, baseUrl, OpenAiTransport.ChatCompletions);
+        AgentProviderProfile profile = WebProviders.CreateProfile(settings);
         StemCodeModelCatalog catalog = new(_httpClientFactory.CreateClient("StemCode.ModelDiscovery"));
         IReadOnlyList<AvailableModel> models = await catalog.GetAvailableModelsAsync(
             profile,

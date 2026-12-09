@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace StemCode.Web;
 
 public sealed class WebSettings
@@ -17,6 +15,7 @@ public sealed class WebSettings
     public bool ProductTelemetry { get; set; }
     public bool ShowReasoning { get; set; } = true;
     public string? CustomInstructions { get; set; }
+    public string OpenAiTransport { get; set; } = "ChatCompletions";
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -33,7 +32,8 @@ public sealed record PublicSettings(
     bool AutoApproveTools,
     bool ProductTelemetry,
     bool ShowReasoning,
-    string? CustomInstructions = null);
+    string? CustomInstructions = null,
+    string OpenAiTransport = "ChatCompletions");
 
 public sealed record SaveSettingsRequest(
     string Provider,
@@ -46,7 +46,11 @@ public sealed record SaveSettingsRequest(
     bool AutoApproveTools,
     bool ProductTelemetry,
     bool ShowReasoning,
-    string? CustomInstructions = null);
+    string? CustomInstructions = null,
+    string? OpenAiTransport = null);
+
+/// <summary>Changes only the agent defaults chosen from the composer; omitted values are kept.</summary>
+public sealed record UpdateAgentPreferencesRequest(string? Profile, string? ReasoningEffort, string? ThinkingMode = null);
 
 public sealed class WebConversation
 {
@@ -135,8 +139,4 @@ public sealed record SelectModelRequest(string Model);
 public sealed record CreateDirectoryRequest(string? Path, string? Name);
 public sealed record DirectoryEntry(string Name, string Path, bool IsDirectory);
 public sealed record DirectoryListing(string Path, string? Parent, IReadOnlyList<DirectoryEntry> Entries);
-public sealed record ProviderOption(string Value, string Label, bool RequiresApiKey, string? DefaultBaseUrl);
-
-[JsonSerializable(typeof(WebSettings))]
-[JsonSerializable(typeof(List<WebConversation>))]
-internal partial class WebJsonContext : JsonSerializerContext;
+public sealed record ProviderOption(string Value, string Label, bool RequiresApiKey, string? DefaultBaseUrl, bool SupportsTransport = false);
