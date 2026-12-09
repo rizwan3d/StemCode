@@ -25,7 +25,7 @@ Code blocks are syntax-highlighted and have a copy button. Each response shows i
 
 Settings → Interface is stored per browser: send with Enter or Ctrl/⌘+Enter, chat width, text size, read-aloud voice, code wrapping, usage details, and desktop notifications when a background tab's task finishes or needs input. The microphone button dictates into the composer where the browser supports the Web Speech API. Press Ctrl/⌘+/ for the keyboard shortcut list.
 
-Highlighting loads highlight.js from jsDelivr with Subresource Integrity, as markdown-it already does. Without network access to the CDN the page still works, without highlighting.
+markdown-it and highlight.js are served from the app itself (`wwwroot/lib`, pinned versions with Subresource Integrity), so the page needs no CDN and works on air-gapped servers.
 
 ## Docker Compose
 
@@ -37,7 +37,7 @@ export STEMCODE_WEB_PASSWORD='choose-a-long-random-password'
 docker compose up -d --build
 ```
 
-Open `http://localhost:8080` and sign in with any username plus the password above. The first visit opens provider onboarding. Provider secrets are encrypted at rest in the `stemcode-data` volume using persisted ASP.NET Core Data Protection keys.
+Open `http://localhost:8080` and sign in with any username plus the password above. Compose publishes the port on `127.0.0.1` only; set `STEMCODE_WEB_BIND=0.0.0.0` to listen on all interfaces, and put TLS in front first. The first visit opens provider onboarding. Provider secrets are encrypted at rest in the `stemcode-data` volume using persisted ASP.NET Core Data Protection keys.
 
 To expose a different server directory or port:
 
@@ -57,12 +57,37 @@ $env:STEMCODE_WEB_PASSWORD = "choose-a-long-random-password"
 dotnet run --project StemCode.Web/StemCode.Web.csproj
 ```
 
-Settings and conversations are persisted in `StemCode.Web/data` by default. Set `STEMCODE_WEB_DATA` to move that state elsewhere.
+Settings and conversations are persisted in `StemCode.Web/data` by default (a relative `STEMCODE_WEB_DATA` is resolved against the content root, not `bin/`). Set `STEMCODE_WEB_DATA` to move that state elsewhere. The folder holds the Data Protection keys and encrypted API key, so it is excluded from git and the Docker build context. Each conversation is stored in its own file under `data/conversations/`; a `conversations.json` from earlier versions is migrated automatically on first start. A file that cannot be parsed is renamed to `*.corrupt-<timestamp>` and left for recovery instead of being overwritten.
 
 ## Background behavior
 
-Prompts enter a server-side channel and are executed by hosted workers. Browser updates use Server-Sent Events, so closing or refreshing the tab does not cancel work. A task is cancelled only with the Stop button or when the service itself stops. Docker Compose uses `restart: unless-stopped` and persists conversations; an in-flight provider turn is marked interrupted after a process restart because provider streams cannot be resumed safely.
+Each conversation has its own queue, so its prompts run in order while different conversations run in parallel, up to `STEMCODE_WEB_MAX_CONCURRENT_TASKS` (default: the larger of 4 and the CPU count). A task waiting for an answer in the browser releases its slot, so it cannot hold up other conversations. A new prompt is refused while a task is still working; stop it first. Live agent runtimes (with their MCP and language servers) are disposed after `STEMCODE_WEB_RUNTIME_IDLE_MINUTES` (default 30) without use; the next prompt resumes the same StemCode session. If a session cannot be resumed, a new one starts and the transcript notes it. Browser updates use Server-Sent Events, so closing or refreshing the tab does not cancel work. A task is cancelled only with the Stop button or when the service itself stops. Docker Compose uses `restart: unless-stopped` and persists conversations; an in-flight provider turn is marked interrupted after a process restart because provider streams cannot be resumed safely.
 
 Auto-approval enables fully unattended tool execution. With it disabled, permission requests remain visible in the conversation until a browser answers them; the server job waits without losing its session. Use auto-approval only with trusted, narrowly mounted repositories. The container runs as a non-root user, drops Linux capabilities, and sets `no-new-privileges`.
 
-`STEMCODE_WEB_PASSWORD` enables HTTP Basic authentication and is required by the Compose file. Put the service behind TLS (for example, a reverse proxy) before exposing it outside a private network. If the variable is omitted when running directly, the app logs a warning and serves without authentication for loopback development.
+`STEMCODE_WEB_PASSWORD` enables HTTP Basic authentication and is required by the Compose file. After 10 wrong passwords from one address, that address is refused for 5 minutes. Put the service behind TLS (for example, a reverse proxy) before exposing it outside a private network. If the variable is omitted when running directly, the app logs a warning and serves without authentication for loopback development.
+
+## Connection to StemCode
+
+StemCode Web drives the same agent as the CLI through the StemCode SDK. Each conversation is pinned to its workspace: the SDK scopes every call to it, so the workspace's `.stemcode/agent-profile.json` (permission rules, tools, MCP servers, memory), git detection, MCP server working directories, and exports resolve that workspace rather than the server's own directory. The server user's `agent-profile.json` (under `$HOME/.config/StemCode` on Linux, `%APPDATA%\StemCode` on Windows) applies too, exactly as in the CLI. The Docker image sets `HOME=/data/home`, so StemCode's sessions, user settings, and logs persist in the data volume and tasks can be resumed after the container restarts.
+
+- **Providers**: OpenAI and OpenAI-compatible providers can use the Chat Completions or the Responses API (Settings → Provider → API). StemCode streams answers token by token over the Responses API; over Chat Completions each answer appears when the model call finishes.
+- **Profiles**: the profile picker lists StemCode's built-in profiles plus any the selected workspace defines.
+- **Commands**: the `/` picker lists the CLI's slash commands except those that only make sense in a terminal (`/exit`, `/copy`, `/update`, `/setup-sandbox`, `/onboard`, `/provider`, `/export`); the server rejects those with an explanation.
+- **Container tooling**: the image includes `git` (with `safe.directory` set so mounted repositories owned by another user work), `ripgrep`, and `ssh`. It does not include language SDKs; build or derive an image with the toolchains your repositories need if the agent should build and test them. Set `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` for commits the agent makes. The container user (UID 10001) needs write access to the mounted workspaces.
+
+## Configuration reference
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `STEMCODE_WEB_PASSWORD` | none | Enables HTTP Basic authentication. |
+| `STEMCODE_WEB_DATA` | `data` | Settings, keys, and conversations. |
+| `STEMCODE_WORKSPACE_ROOTS` | `/workspaces` (container) | Directories the picker may open; separate several with `;`. |
+| `STEMCODE_WEB_MAX_CONCURRENT_TASKS` | max(4, CPUs) | Tasks running at once across all conversations. |
+| `STEMCODE_WEB_RUNTIME_IDLE_MINUTES` | 30 | Idle time before a conversation's agent runtime is released. |
+| `STEMCODE_WEB_TRUST_FORWARDED_HEADERS` | false | Honour `X-Forwarded-*` from a reverse proxy you control. |
+| `STEMCODE_WEB_HEALTH_URL` | derived | URL probed by `--health-check` (defaults to the local HTTP port). |
+
+## HTTP API
+
+The page uses a JSON API under `/api`. Scripts may call it too: send the Basic credentials, and add the header `X-StemCode-Request: 1` to every request that is not a GET. The server refuses state-changing requests without it, which blocks cross-site request forgery. `GET /api/health` needs no authentication.
