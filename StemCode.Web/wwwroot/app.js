@@ -1,4 +1,4 @@
-const state = { bootstrap: null, settings: null, conversations: [], active: null, workspace: null, browsePath: null, browseSelection: null, eventSource: null, followOutput: true, attachments: [], showArchived: false, searchTimer: null, folders: [], prompts: [], tags: [], tagFilter: null, collapsedFolders: new Set(JSON.parse(localStorage.getItem("stemcode-collapsed-folders") || "[]")), folderMenuId: null, controlsTags: [], editingPromptId: null, feedbackSequence: null, pickerIndex: -1, recognition: null, speakingSequence: null };
+const state = { bootstrap: null, settings: null, conversations: [], active: null, workspace: null, browsePath: null, browseSelection: null, eventSource: null, followOutput: true, attachments: [], showArchived: false, searchTimer: null, folders: [], prompts: [], tags: [], tagFilter: null, collapsedFolders: new Set(JSON.parse(localStorage.getItem("stemcode-collapsed-folders") || "[]")), folderMenuId: null, controlsTags: [], editingPromptId: null, feedbackSequence: null, pickerIndex: -1, recognition: null, speakingSequence: null, queues: new Map(), draining: new Set(), pickerMode: null };
 const PREF_DEFAULTS = { sendKey: "enter", width: "normal", font: "normal", voice: "", notify: false, wrap: false, usage: true };
 const prefs = { ...PREF_DEFAULTS, ...(() => { try { return JSON.parse(localStorage.getItem("stemcode-prefs") || "{}") } catch { return {} } })() };
 const BUSY = ["queued", "running", "waiting-input"];
@@ -58,11 +58,13 @@ function renderCommandPicker() {
   const commands = (state.bootstrap?.commands || []).filter(command => commandMatches(command, query));
   const promptHtml = prompts.map(prompt => `<button type="button" class="command-option prompt-option" data-prompt-id="${prompt.id}"><strong>/${escapeHtml(prompt.command)}</strong><span>${escapeHtml(prompt.title)}</span><small>Saved prompt · ${escapeHtml(prompt.content.replace(/\s+/g, " ").slice(0, 80))}</small></button>`).join("");
   const commandHtml = commands.map(command => `<button type="button" class="command-option" data-usage="${escapeHtml(command.usage)}"><strong>/${escapeHtml(command.commandName)}</strong><span>${escapeHtml(command.description)}</span><small>${escapeHtml(command.usage)}</small></button>`).join("");
+  state.pickerMode = "command"; $("#command-picker-title").textContent = "Commands & prompts"; $("#command-picker-subtitle").textContent = "StemCode commands and your saved prompts";
   $("#command-list").innerHTML = (promptHtml ? `<div class="command-section">Your prompts</div>${promptHtml}` : "") + (commandHtml ? `${promptHtml ? '<div class="command-section">StemCode commands</div>' : ""}${commandHtml}` : "") || '<div class="model-empty">No matching commands or prompts</div>';
   state.pickerIndex = -1;
   $$('.command-option').forEach(option => option.onclick = () => chooseCommandOption(option));
 }
 async function chooseCommandOption(option) {
+  if (option.dataset.filePath) { insertMention(option.dataset.filePath); return }
   const prompt = option.dataset.promptId ? state.prompts.find(item => item.id === option.dataset.promptId) : null;
   $("#prompt").value = prompt ? await expandPromptTemplate(prompt.content) : option.dataset.usage;
   resizePrompt(); saveDraft(); closeCommandPicker(); $("#prompt").focus();
@@ -80,7 +82,7 @@ function moveCommandSelection(delta) {
   options[state.pickerIndex].scrollIntoView({ block: "nearest" });
 }
 function openCommandPicker() { renderCommandPicker(); $("#command-picker").classList.remove("hidden") }
-function closeCommandPicker() { $("#command-picker").classList.add("hidden") }
+function closeCommandPicker() { $("#command-picker").classList.add("hidden"); state.pickerMode = null; clearTimeout(state.mentionTimer) }
 async function refreshModels() { if (!state.settings.onboardingComplete) return false; try { state.settings = await api("/models"); renderModelSelect(); syncControls(); return true } catch (error) { toast(error.message); return false } }
 async function openModelPicker() { if ($("#model-button").disabled) return; await refreshModels(); $("#model-search").value = ""; renderModelPicker(); const picker = $("#model-picker"); const button = $("#model-button"); const rect = button.getBoundingClientRect(); picker.classList.remove("hidden"); picker.style.right = `${Math.max(12, innerWidth - rect.right)}px`; picker.style.bottom = `${innerHeight - rect.top + 7}px`; button.setAttribute("aria-expanded", "true"); $("#model-search").focus() }
 function closeModelPicker() { $("#model-picker").classList.add("hidden"); $("#model-button").setAttribute("aria-expanded", "false") }
@@ -177,7 +179,7 @@ async function refreshConversations({ quiet = false } = {}) {
     state.conversations = state.showArchived ? conversations.filter(item => item.archived) : conversations;
     state.lastListRefresh = Date.now();
     // Tasks in other conversations finish without an open stream; tell the user.
-    for (const item of state.conversations) if (item.id !== state.active?.id && previous.has(item.id)) notifyStatusChange(previous.get(item.id), item.status, item);
+    for (const item of state.conversations) if (item.id !== state.active?.id && previous.has(item.id)) onStatusChange(previous.get(item.id), item.status, item);
     renderSidebar();
   } catch (error) { if (!quiet) toast(error.message) }
 }
@@ -219,7 +221,7 @@ function connectEvents(id) {
     state.reconnectDelay = 0;
     const previousStatus = state.active.status;
     state.active = JSON.parse(event.data);
-    notifyStatusChange(previousStatus, state.active.status, state.active);
+    onStatusChange(previousStatus, state.active.status, state.active);
     const known = state.conversations.find(c => c.id === id);
     if (known) Object.assign(known, { status: state.active.status, updatedAt: state.active.updatedAt, pinned: state.active.pinned, archived: state.active.archived, title: state.active.title, folderId: state.active.folderId, tags: state.active.tags });
     renderConversation(); renderSidebar(); syncControls();
@@ -268,7 +270,7 @@ function queueDeltaRender(sequence) {
 }
 function prettyJson(value) { try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value } }
 function renderConversation({ forceBottom = false } = {}) {
-  if (!state.active) { $("#empty-state").classList.remove("hidden"); $("#transcript").classList.add("hidden"); resetTranscript(); updateJumpToLatest(); renderModelSelect(); return }
+  if (!state.active) { $("#empty-state").classList.remove("hidden"); $("#transcript").classList.add("hidden"); resetTranscript(); renderContext.busy = false; clearInterval(state.progressTimer); state.progressTimer = null; $("#queued-note").classList.add("hidden"); updateComposerState(); renderPromptQueue(); updateJumpToLatest(); renderModelSelect(); return }
   $("#empty-state").classList.add("hidden");
   const transcript = $("#transcript");
   const shouldFollow = forceBottom || state.followOutput || isTranscriptNearBottom();
@@ -278,12 +280,13 @@ function renderConversation({ forceBottom = false } = {}) {
   renderContext.busy = BUSY.includes(state.active.status);
   renderContext.lastAssistant = events.filter(e => e.type === "message" && e.role === "assistant").at(-1)?.sequence ?? null;
   renderContext.lastUser = events.filter(e => e.type === "message" && e.role === "user" && e.name !== "command").at(-1)?.sequence ?? null;
-  renderTranscript(transcript, events);
+  analyzeTurns(events);
+  renderTranscript(transcript, events, updateProgress(events));
   const busy = renderContext.busy;
-  $("#stop-button").classList.toggle("hidden", !busy); $("#send-button").classList.toggle("hidden", busy);
   $("#queued-note").classList.toggle("hidden", !busy);
-  $("#queued-note").textContent = state.active.status === "waiting-input" ? "StemCode needs your input to continue." : state.active.status === "queued" ? "This task is queued and will keep running if you close this tab." : "StemCode is working. It keeps running on the server if you close this tab.";
-  $("#prompt").placeholder = busy ? "StemCode is working..." : "Message StemCode...";
+  $("#queued-note").textContent = state.active.status === "waiting-input" ? "StemCode needs your input to continue." : "This task keeps running on the server if you close this tab.";
+  updateComposerState();
+  renderPromptQueue();
   renderModelSelect();
   state.followOutput = shouldFollow;
   requestAnimationFrame(() => { if (state.followOutput) scrollTranscriptToBottom(); else { transcript.scrollTop = previousTop; updateJumpToLatest() } });
@@ -292,14 +295,52 @@ function renderConversation({ forceBottom = false } = {}) {
 // its event changes, so long transcripts are not re-parsed and re-highlighted on
 // every update, and open disclosures, selections, and focus survive.
 const transcriptNodes = new Map();
-function resetTranscript() { transcriptNodes.clear(); const transcript = $("#transcript"); if (transcript) transcript.textContent = "" }
+function resetTranscript() { transcriptNodes.clear(); resetToolModels(); const transcript = $("#transcript"); if (transcript) transcript.textContent = "" }
 function eventSignature(event) {
   const sequence = Number(event.sequence);
   const content = event.content || "";
   const retry = sequence === renderContext.lastAssistant && renderContext.lastUser !== null && !renderContext.busy;
-  return [event.status, content.length, content.slice(-24), (event.result || "").length, event.rating ?? "", event.feedback || "", retry, state.speakingSequence === sequence].join("|");
+  let extra = "";
+  if (event.type === "plan") extra = `${renderContext.supersededPlans.has(sequence)}:${renderContext.busy && renderContext.latestPlan === sequence}`;
+  else if (event.type === "metrics") extra = (renderContext.turnEdits.get(sequence) || []).map(file => `${file.path}:${file.added}:${file.removed}:${file.action}`).join(",");
+  return [event.status, content.length, content.slice(-24), (event.result || "").length, event.rating ?? "", event.feedback || "", retry, state.speakingSequence === sequence, extra].join("|");
 }
-function renderTranscript(transcript, events) {
+// Per-turn facts that change how events render: which plan updates were replaced by a
+// later one in the same turn, and which files each finished turn changed.
+function analyzeTurns(events) {
+  const superseded = new Set(); const turnEdits = new Map();
+  let turn = []; let lastPlan = null;
+  for (const event of events) {
+    const sequence = Number(event.sequence);
+    if (event.type === "message" && event.role === "user") { turn = []; lastPlan = null; continue }
+    if (event.type === "plan") { if (lastPlan !== null) superseded.add(lastPlan); lastPlan = sequence }
+    turn.push(event);
+    if (event.type === "metrics") { const files = summarizeTurnEdits(turn); if (files.length) turnEdits.set(sequence, files) }
+  }
+  Object.assign(renderContext, { supersededPlans: superseded, turnEdits, latestPlan: lastPlan });
+}
+// "Working… 12s · Esc to stop", kept as the transcript's last row while a turn runs.
+const progressNode = (() => {
+  const node = document.createElement("div");
+  node.className = "progress-row"; node.setAttribute("role", "status"); node.setAttribute("aria-live", "polite");
+  node.innerHTML = '<span class="progress-spinner" aria-hidden="true"></span><span class="progress-label"></span><span class="progress-elapsed"></span><span class="progress-hint">Esc to stop</span>';
+  return node;
+})();
+function updateProgress(events) {
+  if (!renderContext.busy) { clearInterval(state.progressTimer); state.progressTimer = null; return null }
+  progressNode.querySelector(".progress-label").textContent = `${describeActivity(events, state.active.status)}…`;
+  progressNode.classList.toggle("waiting", state.active.status === "waiting-input");
+  const started = events.findLast(e => e.type === "message" && e.role === "user")?.createdAt;
+  state.turnStartedAt = started ? Math.min(Date.now(), new Date(started).getTime()) : state.turnStartedAt || Date.now();
+  if (!state.progressTimer) state.progressTimer = setInterval(tickProgress, 1000);
+  tickProgress();
+  return progressNode;
+}
+function tickProgress() {
+  const seconds = Math.max(0, Math.floor((Date.now() - (state.turnStartedAt || Date.now())) / 1000));
+  progressNode.querySelector(".progress-elapsed").textContent = seconds < 1 ? "" : seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+function renderTranscript(transcript, events, trailing = null) {
   const desired = [];
   for (const event of events) {
     const key = String(Number(event.sequence) || 0);
@@ -310,8 +351,8 @@ function renderTranscript(transcript, events) {
       template.innerHTML = renderEvent(event).trim();
       const node = template.content.firstElementChild || document.createElement("div");
       if (entry?.node) {
-        // Keep disclosures the user opened or closed.
-        entry.node.querySelectorAll("details[data-disclosure]").forEach(previous => { const next = node.querySelector(`details[data-disclosure="${previous.dataset.disclosure}"]`); if (next) next.open = previous.open });
+        // Keep disclosures the user opened or closed; others take their new default (a failed tool opens).
+        entry.node.querySelectorAll("details[data-disclosure][data-touched]").forEach(previous => { const next = node.querySelector(`details[data-disclosure="${previous.dataset.disclosure}"]`); if (next) { next.open = previous.open; next.dataset.touched = "1" } });
         if (entry.node.isConnected) entry.node.replaceWith(node);
       }
       entry = { signature, node };
@@ -319,12 +360,13 @@ function renderTranscript(transcript, events) {
     }
     desired.push(entry.node);
   }
+  if (trailing) desired.push(trailing);
   let cursor = transcript.firstChild;
   for (const node of desired) { if (node === cursor) { cursor = cursor.nextSibling; continue } transcript.insertBefore(node, cursor) }
   while (cursor) { const next = cursor.nextSibling; cursor.remove(); cursor = next }
   if (transcriptNodes.size > desired.length) { const keep = new Set(events.map(event => String(Number(event.sequence) || 0))); for (const key of transcriptNodes.keys()) if (!keep.has(key)) transcriptNodes.delete(key) }
 }
-const renderContext = { lastAssistant: null, lastUser: null, busy: false };
+const renderContext = { lastAssistant: null, lastUser: null, busy: false, supersededPlans: new Set(), turnEdits: new Map(), latestPlan: null };
 function messageActions(event, role, sequence) {
   const buttons = [`<button type="button" data-copy-sequence="${sequence}" title="Copy message">Copy</button>`];
   if (role === "user") {
@@ -347,7 +389,7 @@ function renderMetrics(event, sequence) {
   if (data.cachedInputTokens) parts.push(`${compact(data.cachedInputTokens)} cached`);
   if (data.toolRounds) parts.push(`${data.toolRounds} tool round${data.toolRounds === 1 ? "" : "s"}`);
   if (data.retries) parts.push(`${data.retries} retr${data.retries === 1 ? "y" : "ies"}`);
-  return `<div class="usage-row" data-sequence="${sequence}" title="${escapeHtml([data.provider, data.model].filter(Boolean).join(" · "))}">${escapeHtml(parts.join(" · "))}</div>`;
+  return `<div class="turn-footer" data-sequence="${sequence}"><div class="usage-row" title="${escapeHtml([data.provider, data.model].filter(Boolean).join(" · "))}">${escapeHtml(parts.join(" · "))}</div>${renderEditsSummary(renderContext.turnEdits.get(sequence))}</div>`;
 }
 function renderEvent(event) {
   const status = escapeHtml(event.status || "complete"); const sequence = Number(event.sequence) || 0;
@@ -359,11 +401,13 @@ function renderEvent(event) {
     return `<article class="message ${role} ${status}" data-sequence="${sequence}">${role === "assistant" ? '<div class="message-label">StemCode</div>' : ""}<div class="${role === "user" ? "bubble" : "content markdown-body"}">${content}${attachments ? `<div class="message-attachments">${attachments}</div>` : ""}</div>${messageActions(event, role, sequence)}</article>`;
   }
   if (event.type === "metrics") return renderMetrics(event, sequence);
-  if (event.type === "tool") return renderToolEvent(event, sequence, status);
+  // A successful plan update is shown by the plan checklist itself.
+  if (event.type === "tool" && event.name === "update_plan" && event.status === "complete") return `<div class="hidden" data-sequence="${sequence}"></div>`;
+  if (event.type === "tool") return renderToolCard(event, sequence, status);
   if (event.type === "tool-result") return renderLegacyToolResult(event, sequence, status);
   if (event.type === "interaction") return renderInteraction(event, sequence, status);
   if (event.type === "reasoning") return `<article class="reasoning-card" data-sequence="${sequence}"><details data-disclosure="reasoning-${sequence}"><summary><span class="thinking-icon">&#10022;</span><span>Thinking</span><span class="disclosure-chevron">&rsaquo;</span></summary><div class="reasoning-content markdown-body">${renderMarkdown(event.content)}</div></details></article>`;
-  if (event.type === "plan") return `<article class="activity-card plan-card ${status}" data-sequence="${sequence}"><details data-disclosure="plan-${sequence}"><summary class="activity-title"><span class="activity-status"></span><span>Execution plan</span><span class="disclosure-chevron">&rsaquo;</span></summary><pre>${escapeHtml(prettyJson(event.content))}</pre></details></article>`;
+  if (event.type === "plan") return renderContext.supersededPlans.has(sequence) ? `<div class="hidden" data-sequence="${sequence}"></div>` : renderPlanCard(event, sequence, renderContext.busy && renderContext.latestPlan === sequence);
   return `<div class="status-row ${status}" data-sequence="${sequence}">${escapeHtml(event.content)}</div>`;
 }
 function lastEvent(predicate) { return [...(state.active?.events || [])].sort((a, b) => Number(b.sequence) - Number(a.sequence)).find(predicate) }
@@ -430,9 +474,144 @@ function notifyStatusChange(previous, current, conversation) {
   else if (BUSY.includes(previous) && !BUSY.includes(current)) new Notification(current === "idle" ? "StemCode finished" : `StemCode task ${current}`, { body: title, icon: "/assets/stemcode-logo.png", tag: conversation.id });
 }
 function renderInteraction(event, sequence, status) { let data = {}; try { data = JSON.parse(event.data || "{}") } catch { } const pending = event.status === "pending"; let controls = ""; if (pending && event.name === "selection") { controls = `<div class="interaction-options">${(data.options || []).map(option => `<button type="button" data-interaction="${escapeHtml(data.requestId)}" data-option="${escapeHtml(option.id)}"><strong>${escapeHtml(option.label)}</strong>${option.description ? `<small>${escapeHtml(option.description)}</small>` : ""}</button>`).join("")}</div>` } else if (pending) { controls = `<form class="interaction-text" data-interaction-form="${escapeHtml(data.requestId)}"><input name="value" type="${event.name === "secret" ? "password" : "text"}" value="${escapeHtml(data.defaultValue || "")}" autocomplete="${event.name === "secret" ? "new-password" : "off"}" required><button type="submit">Submit</button></form>` } const cancel = pending && data.allowCancellation ? `<button type="button" class="interaction-cancel" data-interaction="${escapeHtml(data.requestId)}" data-cancel="true">Cancel</button>` : ""; return `<article class="interaction-card ${status}" data-sequence="${sequence}"><div class="interaction-heading"><span>&#10067;</span><div><strong>${escapeHtml(event.content)}</strong>${data.description ? `<p>${escapeHtml(data.description)}</p>` : ""}</div></div>${pending ? controls + cancel : `<div class="interaction-result">${escapeHtml(event.result || "Completed")}</div>`}</article>` }
-function renderToolEvent(event, sequence, status) { const running = ["running", "pending"].includes(event.status); const failed = event.status === "error" || event.status === "failed"; const result = event.result ? `<div class="activity-section"><span>Output</span><pre>${escapeHtml(prettyJson(event.result))}</pre></div>` : running ? '<div class="tool-running">Running&hellip;</div>' : ""; return `<article class="activity-card tool-card ${status}" data-sequence="${sequence}"><details data-disclosure="tool-${sequence}" ${failed ? "open" : ""}><summary class="activity-title"><span class="activity-status"></span><span class="activity-name">${escapeHtml(event.name || "Tool")}</span><span class="activity-state">${running ? "Running" : failed ? "Failed" : "Done"}</span><span class="disclosure-chevron">&rsaquo;</span></summary><div class="activity-section"><span>Input</span><pre>${escapeHtml(prettyJson(event.content))}</pre></div>${result}</details></article>` }
 function renderLegacyToolResult(event, sequence, status) { return `<article class="activity-card tool-card ${status}" data-sequence="${sequence}"><details data-disclosure="tool-result-${sequence}" ${status === "error" ? "open" : ""}><summary class="activity-title"><span class="activity-status"></span><span class="activity-name">${escapeHtml(event.name || "Tool result")}</span><span class="activity-state">${status === "error" ? "Failed" : "Done"}</span><span class="disclosure-chevron">&rsaquo;</span></summary><div class="activity-section"><span>Output</span><pre>${escapeHtml(prettyJson(event.content))}</pre></div></details></article>` }
-async function sendPrompt(content) { if (!content.trim() || state.sending) return; if (!state.settings.onboardingComplete) { openSettings(); return } if (!state.workspace) { openWorkspace(); return } if (state.active && BUSY.includes(state.active.status) && state.active.workspace === state.workspace) { toast("StemCode is still working on this task. Wait for it to finish, or stop it first."); return } const maxLength = state.bootstrap?.limits?.maxPromptLength || 200000; if (content.length > maxLength) { toast(`Messages may not exceed ${maxLength.toLocaleString()} characters`); return } state.sending = true; $("#send-button").disabled = true; try { if (!state.active || state.active.workspace !== state.workspace) { const created = await api("/conversations", { method: "POST", body: JSON.stringify({ workspace: state.workspace, title: titleFromPrompt(content) }) }); state.active = created; state.conversations.unshift({ id: created.id, title: created.title, workspace: created.workspace, status: "idle", updatedAt: created.updatedAt, pinned: false, archived: false, folderId: null, tags: [] }); connectEvents(created.id) } const endpoint = content.trim().startsWith("/") ? "commands" : "messages"; const body = endpoint === "commands" ? { command: content.trim() } : { content: content.trim(), attachments: state.attachments.map(({ name, mediaType, contentBase64, textContent }) => ({ name, mediaType, contentBase64, textContent })) }; await api(`/conversations/${state.active.id}/${endpoint}`, { method: "POST", body: JSON.stringify(body) }); $("#prompt").value = ""; localStorage.removeItem(draftKey()); state.attachments = []; renderAttachments(); closeCommandPicker(); resizePrompt(); state.active.status = "queued"; renderConversation(); renderSidebar() } catch (error) { toast(error.message) } finally { state.sending = false; syncControls() } }
+function clearComposer() { $("#prompt").value = ""; localStorage.removeItem(draftKey()); state.attachments = []; renderAttachments(); closeCommandPicker(); resizePrompt(); updateComposerState() }
+async function submitToConversation(id, content, attachments) {
+  const endpoint = content.trim().startsWith("/") ? "commands" : "messages";
+  const body = endpoint === "commands" ? { command: content.trim() } : { content: content.trim(), attachments: attachments.map(({ name, mediaType, contentBase64, textContent }) => ({ name, mediaType, contentBase64, textContent })) };
+  await api(`/conversations/${id}/${endpoint}`, { method: "POST", body: JSON.stringify(body) });
+}
+async function sendPrompt(content) {
+  if (!content.trim() || state.sending) return;
+  if (!state.settings.onboardingComplete) { openSettings(); return }
+  if (!state.workspace) { openWorkspace(); return }
+  const maxLength = state.bootstrap?.limits?.maxPromptLength || 200000;
+  if (content.length > maxLength) { toast(`Messages may not exceed ${maxLength.toLocaleString()} characters`); return }
+  rememberPrompt(content.trim());
+  // Busy? Queue it like the VS Code chat does; the queue drains when the turn finishes.
+  if (state.active && BUSY.includes(state.active.status) && state.active.workspace === state.workspace) {
+    const queue = state.queues.get(state.active.id) || [];
+    if (queue.length >= 10) { toast("At most 10 prompts can be queued"); return }
+    queue.push({ content: content.trim(), attachments: [...state.attachments] });
+    state.queues.set(state.active.id, queue);
+    clearComposer(); renderPromptQueue();
+    return;
+  }
+  state.sending = true; $("#send-button").disabled = true;
+  try {
+    if (!state.active || state.active.workspace !== state.workspace) { const created = await api("/conversations", { method: "POST", body: JSON.stringify({ workspace: state.workspace, title: titleFromPrompt(content) }) }); state.active = created; state.workspace = created.workspace; state.conversations.unshift({ id: created.id, title: created.title, workspace: created.workspace, status: "idle", updatedAt: created.updatedAt, pinned: false, archived: false, folderId: null, tags: [] }); connectEvents(created.id) }
+    await submitToConversation(state.active.id, content, state.attachments);
+    clearComposer(); state.active.status = "queued"; renderConversation(); renderSidebar();
+  } catch (error) { toast(error.message) } finally { state.sending = false; syncControls() }
+}
+
+// ---- Prompt queue (prompts typed while a turn runs) ----
+function renderPromptQueue() {
+  const element = $("#prompt-queue");
+  const queue = state.active ? state.queues.get(state.active.id) || [] : [];
+  element.classList.toggle("hidden", !queue.length);
+  if (!queue.length) { element.innerHTML = ""; return }
+  // A stopped or failed turn pauses the queue instead of firing the next prompt into it.
+  const paused = !BUSY.includes(state.active.status) && !state.draining.has(state.active.id);
+  element.innerHTML = queue.map((item, index) => `<div class="prompt-queue-item"><span class="prompt-queue-badge">${index === 0 ? "Next" : "Queued"}</span><span class="prompt-queue-text" title="${escapeHtml(item.content)}">${escapeHtml(item.content)}</span>${item.attachments.length ? `<small>&#128206; ${item.attachments.length}</small>` : ""}<button type="button" data-queue-edit="${index}" title="Move back to the composer">Edit</button><button type="button" data-queue-remove="${index}" aria-label="Remove from queue" title="Remove from queue">&times;</button></div>`).join("")
+    + (paused ? `<div class="prompt-queue-paused"><span>Queue paused because the last turn did not finish.</span><button type="button" data-queue-resume>Send next</button><button type="button" data-queue-clear>Clear</button></div>` : "");
+}
+async function drainQueue(id) {
+  const queue = state.queues.get(id);
+  if (!queue?.length || state.draining.has(id)) return;
+  state.draining.add(id);
+  const next = queue.shift();
+  try {
+    // The server reports "idle" a moment before the job's lane is released; retry that window.
+    for (let attempt = 0; ; attempt++) {
+      try { await submitToConversation(id, next.content, next.attachments); break }
+      catch (error) { if (error.status !== 409 || attempt >= 4) throw error; await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1))) }
+    }
+    const known = state.conversations.find(item => item.id === id); if (known) known.status = "queued";
+    if (state.active?.id === id) { state.active.status = "queued"; state.followOutput = true; renderConversation() }
+    renderSidebar();
+  } catch (error) { queue.unshift(next); toast(`Could not send the queued prompt: ${error.message}`) }
+  finally { state.draining.delete(id); if (!queue.length) state.queues.delete(id); renderPromptQueue() }
+}
+function onStatusChange(previous, current, conversation) {
+  notifyStatusChange(previous, current, conversation);
+  if (conversation && BUSY.includes(previous) && current === "idle") drainQueue(conversation.id);
+  else if (conversation?.id === state.active?.id) renderPromptQueue();
+}
+function updateComposerState() {
+  const busy = renderContext.busy && !!state.active;
+  const hasText = !!$("#prompt").value.trim();
+  // While busy: an empty composer offers Stop, a typed one offers Queue.
+  $("#stop-button").classList.toggle("hidden", !busy);
+  $("#send-button").classList.toggle("hidden", busy && !hasText);
+  $("#send-button").title = busy ? "Queue message" : "Send message";
+  $("#send-button").setAttribute("aria-label", busy ? "Queue message" : "Send message");
+  $("#prompt").placeholder = busy ? "Queue a follow-up… (Esc to stop)" : "Message StemCode… (@ to mention a file, / for commands)";
+}
+
+// ---- Prompt history (↑/↓ in the composer) ----
+const promptHistory = (() => { try { return JSON.parse(localStorage.getItem("stemcode-prompt-history") || "[]") } catch { return [] } })();
+let historyIndex = -1; let historyDraft = "";
+function rememberPrompt(text) {
+  if (promptHistory.at(-1) !== text) { promptHistory.push(text); while (promptHistory.length > 50) promptHistory.shift(); try { localStorage.setItem("stemcode-prompt-history", JSON.stringify(promptHistory)) } catch { } }
+  historyIndex = -1; historyDraft = "";
+}
+function recallHistory(direction) {
+  if (!promptHistory.length || (historyIndex === -1 && direction > 0)) return false;
+  if (historyIndex === -1) { historyDraft = $("#prompt").value; historyIndex = promptHistory.length - 1 }
+  else historyIndex += direction;
+  const prompt = $("#prompt");
+  if (historyIndex >= promptHistory.length) { historyIndex = -1; prompt.value = historyDraft }
+  else { historyIndex = Math.max(0, historyIndex); prompt.value = promptHistory[historyIndex] }
+  resizePrompt(); updateComposerState();
+  prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+  return true;
+}
+async function stopActive() { if (!state.active || !BUSY.includes(state.active.status)) return; try { await api(`/conversations/${state.active.id}/stop`, { method: "POST" }); toast("Stopping…") } catch (error) { toast(error.message) } }
+
+// ---- @file mentions ----
+const fileSearchCache = new Map();
+function detectMention() {
+  const prompt = $("#prompt");
+  const match = /(^|\s)@([^\s@]*)$/.exec(prompt.value.slice(0, prompt.selectionStart ?? prompt.value.length));
+  return match ? match[2] : null;
+}
+function updateMentionPicker() {
+  const query = detectMention();
+  if (query === null || !state.workspace) { if (state.pickerMode === "file") closeCommandPicker(); return false }
+  state.pickerMode = "file"; state.mentionQuery = query;
+  const key = `${state.workspace}\n${query}`;
+  const cached = fileSearchCache.get(key);
+  if (cached && Date.now() - cached.at < 30000) renderFilePicker(cached.files);
+  else {
+    if (!cached) renderFilePicker(null);
+    clearTimeout(state.mentionTimer);
+    state.mentionTimer = setTimeout(async () => {
+      try {
+        const files = await api(`/files?workspace=${encodeURIComponent(state.workspace)}&query=${encodeURIComponent(query)}`);
+        if (fileSearchCache.size > 200) fileSearchCache.clear();
+        fileSearchCache.set(key, { files, at: Date.now() });
+        if (state.pickerMode === "file" && state.mentionQuery === query) renderFilePicker(files);
+      } catch { if (state.pickerMode === "file") renderFilePicker([]) }
+    }, 120);
+  }
+  $("#command-picker").classList.remove("hidden");
+  return true;
+}
+function renderFilePicker(files) {
+  $("#command-picker-title").textContent = "Files"; $("#command-picker-subtitle").textContent = "Insert a workspace path";
+  $("#command-list").innerHTML = files === null ? '<div class="model-empty">Searching…</div>' : files.length ? files.map(path => { const slash = path.lastIndexOf("/"); return `<button type="button" class="command-option file-option" data-file-path="${escapeHtml(path)}">${toolIcon("file", "file-option-icon")}<span><strong>${escapeHtml(path.slice(slash + 1))}</strong><small>${escapeHtml(slash > 0 ? path.slice(0, slash) : "")}</small></span></button>` }).join("") : '<div class="model-empty">No matching files</div>';
+  state.pickerIndex = files?.length ? 0 : -1;
+  $$('.command-option').forEach((option, index) => { option.classList.toggle("focused", index === state.pickerIndex); option.onmousedown = event => { event.preventDefault(); chooseCommandOption(option) } });
+}
+function insertMention(path) {
+  // Insert the bare path like VS Code does: a leading "@name" would be read as a subagent mention.
+  const prompt = $("#prompt"); const caret = prompt.selectionStart ?? prompt.value.length;
+  const before = prompt.value.slice(0, caret).replace(/@[^\s@]*$/, `${path} `);
+  prompt.value = before + prompt.value.slice(caret);
+  prompt.focus(); prompt.setSelectionRange(before.length, before.length);
+  closeCommandPicker(); resizePrompt(); saveDraft(); updateComposerState();
+}
 function fileToAttachment(file) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error(`Could not read ${file.name}`)); reader.onload = () => { const result = String(reader.result || ""); resolve({ name: file.name, mediaType: file.type || "application/octet-stream", contentBase64: result.slice(result.indexOf(",") + 1) }) }; reader.readAsDataURL(file) }) }
 async function addAttachments(files) { const incoming = [...files]; if (state.attachments.length + incoming.length > 10) { toast("A message can contain at most 10 attachments"); return } const total = [...state.attachments.map(item => item.size || 0), ...incoming.map(file => file.size)].reduce((sum, size) => sum + size, 0); if (total > 20 * 1024 * 1024) { toast("Attachments may not exceed 20 MB"); return } try { const items = await Promise.all(incoming.map(fileToAttachment)); state.attachments.push(...items.map((item, index) => ({ ...item, size: incoming[index].size }))); renderAttachments() } catch (error) { toast(error.message) } }
 function renderAttachments() { const tray = $("#attachment-tray"); tray.classList.toggle("hidden", state.attachments.length === 0); tray.innerHTML = state.attachments.map((item, index) => `<span class="attachment-chip">${item.mediaType.startsWith("image/") ? `<img src="data:${escapeHtml(item.mediaType)};base64,${item.contentBase64}" alt="">` : ""}<span>${item.mediaType.startsWith("image/") ? "" : "&#128206; "}${escapeHtml(item.name)}</span><button type="button" data-remove-attachment="${index}" aria-label="Remove ${escapeHtml(item.name)}">&times;</button></span>`).join(""); $$('[data-remove-attachment]').forEach(button => button.onclick = () => { state.attachments.splice(Number(button.dataset.removeAttachment), 1); renderAttachments() }) }
@@ -656,23 +835,36 @@ function closeOverlays() {
 function wire() {
   $("#new-chat").onclick = () => { saveDraft(); state.active = null; state.followOutput = true; state.eventSource?.close(); state.eventSource = null; renderConversation(); renderSidebar(); syncControls(); restoreDraft(); $("#prompt").focus() };
   $("#transcript").addEventListener("scroll", () => { state.followOutput = isTranscriptNearBottom(); updateJumpToLatest() }, { passive: true });
-  $("#transcript").addEventListener("click", event => { const copy = event.target.closest("[data-copy-sequence]"); if (copy) { copyEvent(copy.dataset.copySequence); return } const codeCopy = event.target.closest(".code-copy"); if (codeCopy) { copyText(codeCopy.closest(".code-block").querySelector("code").textContent, "Code copied"); return } const edit = event.target.closest("[data-edit-sequence]"); if (edit) { editPrompt(edit.dataset.editSequence); return } const speak = event.target.closest("[data-speak-sequence]"); if (speak) { speakEvent(speak.dataset.speakSequence); return } const rate = event.target.closest("[data-rate-sequence]"); if (rate) { rateEvent(rate.dataset.rateSequence, Number(rate.dataset.rating)); return } if (event.target.closest("[data-retry]")) { retryLast(); return } const button = event.target.closest("[data-interaction]"); if (button) resolveInteraction(button.dataset.interaction, button.dataset.option || null, null, button.dataset.cancel === "true") });
+  $("#transcript").addEventListener("click", event => { const summary = event.target.closest("summary"); if (summary) summary.parentElement.dataset.touched = "1"; const copyText_ = event.target.closest("[data-copy-text]"); if (copyText_) { event.preventDefault(); copyText(copyText_.dataset.copyText, "Copied to clipboard"); return } const copy = event.target.closest("[data-copy-sequence]"); if (copy) { copyEvent(copy.dataset.copySequence); return } const codeCopy = event.target.closest(".code-copy"); if (codeCopy) { copyText(codeCopy.closest(".code-block").querySelector("code").textContent, "Code copied"); return } const edit = event.target.closest("[data-edit-sequence]"); if (edit) { editPrompt(edit.dataset.editSequence); return } const speak = event.target.closest("[data-speak-sequence]"); if (speak) { speakEvent(speak.dataset.speakSequence); return } const rate = event.target.closest("[data-rate-sequence]"); if (rate) { rateEvent(rate.dataset.rateSequence, Number(rate.dataset.rating)); return } if (event.target.closest("[data-retry]")) { retryLast(); return } const button = event.target.closest("[data-interaction]"); if (button) resolveInteraction(button.dataset.interaction, button.dataset.option || null, null, button.dataset.cancel === "true") });
   $("#transcript").addEventListener("submit", event => { const form = event.target.closest("[data-interaction-form]"); if (!form) return; event.preventDefault(); resolveInteraction(form.dataset.interactionForm, null, new FormData(form).get("value")) });
   $("#jump-to-latest").onclick = () => scrollTranscriptToBottom(true);
+  $("#prompt-queue").addEventListener("click", event => {
+    const queue = state.active ? state.queues.get(state.active.id) : null; if (!queue) return;
+    const remove = event.target.closest("[data-queue-remove]"); const edit = event.target.closest("[data-queue-edit]");
+    if (remove) queue.splice(Number(remove.dataset.queueRemove), 1);
+    else if (edit) { const [item] = queue.splice(Number(edit.dataset.queueEdit), 1); $("#prompt").value = item.content; state.attachments = item.attachments; renderAttachments(); resizePrompt(); saveDraft(); $("#prompt").focus() }
+    else if (event.target.closest("[data-queue-clear]")) queue.length = 0;
+    else if (event.target.closest("[data-queue-resume]")) { drainQueue(state.active.id); return }
+    else return;
+    if (!queue.length) state.queues.delete(state.active.id);
+    renderPromptQueue(); updateComposerState();
+  });
   $("#pin-chat").onclick = togglePin; $("#archive-chat").onclick = toggleArchive; $("#rename-chat").onclick = renameConversation; $("#export-chat").onclick = event => toggleMenu($("#chat-menu"), event.currentTarget); $("#delete-chat").onclick = deleteConversation; $("#theme-toggle").onclick = cycleTheme;
   $("#workspace-button").onclick = openWorkspace; $("#workspace-close").onclick = $("#workspace-cancel").onclick = () => $("#workspace-modal").classList.add("hidden"); $("#workspace-open").onclick = chooseWorkspace; $("#workspace-new-folder").onclick = createFolder; $("#show-hidden").onchange = loadDirectory;
   $("#settings-button").onclick = $("#top-settings").onclick = openSettings; $("#settings-close").onclick = $("#settings-cancel").onclick = closeSettings; $("#settings-form").onsubmit = saveSettings; $("#provider-select").onchange = providerChanged;
   $$('.settings-nav>button').forEach(button => button.onclick = () => { $$('.settings-nav>button').forEach(x => x.classList.toggle("active", x === button)); $$('.settings-section').forEach(x => x.classList.toggle("hidden", x.dataset.pane !== button.dataset.section)); $("#settings-title").textContent = button.textContent; $("#settings-intro").textContent = SETTINGS_INTRO[button.dataset.section] || ""; $(".settings-footer").classList.toggle("hidden", ["prompts", "interface"].includes(button.dataset.section)) });
-  $("#composer-form").onsubmit = event => { event.preventDefault(); state.followOutput = true; sendPrompt($("#prompt").value) }; $("#prompt").oninput = () => { resizePrompt(); saveDraft(); if ($("#prompt").value.trimStart().startsWith("/")) openCommandPicker(); else closeCommandPicker() }; $("#prompt").onkeydown = event => {
+  $("#composer-form").onsubmit = event => { event.preventDefault(); state.followOutput = true; sendPrompt($("#prompt").value) }; $("#prompt").oninput = () => { resizePrompt(); saveDraft(); updateComposerState(); historyIndex = -1; if ($("#prompt").value.trimStart().startsWith("/") && !/\s/.test($("#prompt").value.trim())) openCommandPicker(); else if (!updateMentionPicker()) closeCommandPicker() }; $("#prompt").onkeydown = event => {
     const pickerOpen = !$("#command-picker").classList.contains("hidden");
-    if (event.key === "Escape") { closeCommandPicker(); return }
+    if (event.key === "Escape") { if (pickerOpen) closeCommandPicker(); else if (renderContext.busy) { event.preventDefault(); stopActive() } return }
     if (pickerOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) { event.preventDefault(); moveCommandSelection(event.key === "ArrowDown" ? 1 : -1); return }
     if (pickerOpen && (event.key === "Tab" || (event.key === "Enter" && state.pickerIndex >= 0))) { const options = $$('.command-option'); const option = options[Math.max(0, state.pickerIndex)]; if (option) { event.preventDefault(); chooseCommandOption(option); return } }
-    if (event.key === "ArrowUp" && !event.target.value && state.active) { event.preventDefault(); editPrompt(); return }
+    const area = event.target; const collapsed = area.selectionStart === area.selectionEnd;
+    if (event.key === "ArrowUp" && collapsed && (!area.value || area.selectionStart === 0 || (historyIndex !== -1 && !area.value.slice(0, area.selectionStart).includes("\n"))) && recallHistory(-1)) { event.preventDefault(); return }
+    if (event.key === "ArrowDown" && collapsed && historyIndex !== -1 && !area.value.slice(area.selectionEnd).includes("\n") && recallHistory(1)) { event.preventDefault(); return }
     if (shouldSend(event)) { event.preventDefault(); state.followOutput = true; sendPrompt(event.target.value) }
   };
   $("#prompt").addEventListener("paste", event => { const files = [...(event.clipboardData?.files || [])]; if (!files.length) return; if (!event.clipboardData.getData("text")) event.preventDefault(); addAttachments(files) });
-  $("#slash-button").onclick = () => { $("#prompt").value = "/"; $("#prompt").focus(); openCommandPicker() }; $("#attachment-button").onclick = () => $("#attachment-input").click(); $("#attachment-input").onchange = event => { addAttachments(event.target.files); event.target.value = "" }; $("#stop-button").onclick = async () => { if (!state.active) return; try { await api(`/conversations/${state.active.id}/stop`, { method: "POST" }); toast("Stopping…") } catch (error) { toast(error.message) } };
+  $("#slash-button").onclick = () => { $("#prompt").value = "/"; $("#prompt").focus(); openCommandPicker() }; $("#attachment-button").onclick = () => $("#attachment-input").click(); $("#attachment-input").onchange = event => { addAttachments(event.target.files); event.target.value = "" }; $("#stop-button").onclick = stopActive;
   $("#profile-select").onchange = () => updateAgentPreference({ profile: $("#profile-select").value }, `Profile: ${$("#profile-select").value}`); $("#reasoning-select").onchange = () => updateAgentPreference({ reasoningEffort: $("#reasoning-select").value }, `Reasoning: ${$("#reasoning-select").value}`);
   $("#model-button").onclick = toggleModelPicker; $("#model-picker-close").onclick = closeModelPicker; $("#model-search").oninput = renderModelPicker; $("#model-settings-link").onclick = () => { closeModelPicker(); openSettings() };
   $("#model-picker").onkeydown = event => { const items = $$('.model-option'); const index = items.indexOf(document.activeElement); if (["ArrowDown", "ArrowUp"].includes(event.key) && items.length) { event.preventDefault(); const start = index < 0 ? (event.key === "ArrowDown" ? -1 : 0) : index; items[(start + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus() } else if (event.key === "Escape") { closeModelPicker(); $("#model-button").focus() } };

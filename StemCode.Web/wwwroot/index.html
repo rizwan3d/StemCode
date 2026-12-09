@@ -74,9 +74,10 @@
       </button>
 
       <section class="composer-wrap">
-        <div class="queued-note hidden" id="queued-note">This task is queued and will keep running if you close this tab.</div>
+        <div class="queued-note hidden" id="queued-note">This task keeps running on the server if you close this tab.</div>
+        <div class="prompt-queue hidden" id="prompt-queue" aria-live="polite" aria-label="Queued prompts"></div>
         <form class="composer" id="composer-form">
-          <textarea id="prompt" rows="1" placeholder="Message StemCode…" aria-label="Message StemCode"></textarea>
+          <textarea id="prompt" rows="1" placeholder="Message StemCode… (@ to mention a file, / for commands)" aria-label="Message StemCode"></textarea>
           <div class="composer-toolbar">
             <div class="composer-left">
               <button type="button" class="tool-button" id="slash-button" title="Commands"><svg viewBox="0 0 24 24"><path d="m9 19 6-14"/></svg></button>
@@ -195,7 +196,7 @@
   </div>
 
   <div class="command-picker hidden" id="command-picker" role="dialog" aria-label="StemCode commands">
-    <div class="command-picker-header"><strong>Commands &amp; prompts</strong><small>StemCode commands and your saved prompts</small></div>
+    <div class="command-picker-header"><strong id="command-picker-title">Commands &amp; prompts</strong><small id="command-picker-subtitle">StemCode commands and your saved prompts</small></div>
     <div class="command-list" id="command-list"></div>
   </div>
 
@@ -247,7 +248,9 @@
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>R</kbd></dt><dd>Retry last prompt</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd></dt><dd>Chat controls</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Backspace</kbd></dt><dd>Delete task</dd></div>
-        <div><dt><kbd>↑</kbd></dt><dd>Edit last prompt (empty composer)</dd></div>
+        <div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Previous / next prompt from history</dd></div>
+        <div><dt><kbd>@</kbd></dt><dd>Mention a workspace file</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Stop the running task (in the composer)</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Close pickers and dialogs</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>/</kbd></dt><dd>Show this list</dd></div>
       </dl>
@@ -258,6 +261,7 @@
   <div class="toast hidden" id="toast"></div>
   <script src="/lib/markdown-it-14.3.2/markdown-it.min.js" integrity="sha384-hxAvKEbHozQqowCqu4B3mOihRnvATKzN8DX89pnQPo00/TFaxvQpmBgbE77Zjv61" defer></script>
   <script src="/lib/highlight.js-11.11.1/highlight.min.js" integrity="sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU" defer></script>
+  <script src="/tools.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

@@ -1852,3 +1852,126 @@ html[data-width="full"] .transcript { padding-left:32px; padding-right:32px }
   .shell.sidebar-collapsed { grid-template-columns:1fr }
   .shell.sidebar-collapsed .sidebar { visibility:visible }
 }
+
+/* ---- Tool cards, diffs, plan, progress and queue (ported from the VS Code chat view) ---- */
+:root { --added: #4fc27a; --removed: #f2707a; --added-bg: #2ea04326; --removed-bg: #f8514926; --mono: ui-monospace, SFMono-Regular, Consolas, monospace }
+:root[data-theme="light"] { --added: #1a7f37; --removed: #cf222e; --added-bg: #dafbe1; --removed-bg: #ffebe9 }
+.stat-added { color: var(--added) }
+.stat-removed { color: var(--removed) }
+
+.tool-card { padding: 0; overflow: hidden }
+.tool-summary { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 12px; font-size: .8rem; color: var(--muted) }
+.tool-summary:hover { background: rgba(255, 255, 255, .03) }
+.tool-summary .activity-status { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #7d8490 }
+.tool-icon { flex: none; width: 15px; height: 15px; color: var(--muted) }
+.tool-verb { flex: none; color: var(--text); font-weight: 650 }
+.tool-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted) }
+.tool-target.mono { font-family: var(--mono); font-size: .76rem }
+.tool-stats { display: inline-flex; flex: none; gap: 6px; font-family: var(--mono); font-size: .72rem; font-variant-numeric: tabular-nums }
+.tool-meta { flex: none; font-size: .72rem; opacity: .8 }
+.tool-summary .activity-state { flex: none; margin-left: auto; letter-spacing: .04em }
+.tool-card.error .activity-state { color: var(--danger) }
+.tool-summary .disclosure-chevron { flex: none; margin-left: 0 }
+.tool-summary .activity-state:empty + .disclosure-chevron { margin-left: auto }
+.tool-body { padding: 0 12px 12px }
+.tool-body > :first-child { margin-top: 2px }
+.tool-body .tool-running { margin: 8px 0 0 }
+.tool-error { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--removed-bg); color: var(--removed); font: 12px/1.5 var(--mono); white-space: pre-wrap }
+.tool-copy { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer }
+.tool-copy:hover { background: rgba(255, 255, 255, .08); color: var(--text) }
+.tool-copy svg { width: 14px; height: 14px }
+
+.diff-view { margin-top: 8px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--bg) }
+.diff-header { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: .74rem }
+.diff-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); color: var(--text) }
+.diff-badge { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--added-bg); color: var(--added); font-size: .66rem; font-weight: 700 }
+.diff-deleted .diff-badge { background: var(--removed-bg); color: var(--removed) }
+.diff-stat { flex: none; margin-left: auto; font-family: var(--mono); font-variant-numeric: tabular-nums }
+.diff-body { max-height: 420px; overflow: auto; font: 12px/1.55 var(--mono) }
+.diff-line { display: grid; grid-template-columns: 44px 16px max-content; min-width: 100% }
+.diff-line-number { padding-right: 8px; text-align: right; color: var(--muted); opacity: .6; user-select: none }
+.diff-line-sign { color: var(--muted); user-select: none }
+.diff-line-code { padding-right: 12px; white-space: pre; color: var(--text) }
+.diff-add { background: var(--added-bg) }
+.diff-add .diff-line-sign { color: var(--added) }
+.diff-del { background: var(--removed-bg) }
+.diff-del .diff-line-sign { color: var(--removed) }
+.diff-meta { color: var(--muted); background: var(--accent-soft) }
+.diff-meta .diff-line-code { color: var(--muted) }
+.diff-more { padding: 5px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: .72rem }
+
+.terminal-block { margin-top: 8px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--bg) }
+.terminal-command { display: flex; align-items: flex-start; gap: 8px; padding: 7px 6px 7px 10px; font: 12px/1.55 var(--mono) }
+.terminal-command code { flex: 1; min-width: 0; color: var(--text); white-space: pre-wrap; word-break: break-word }
+.terminal-prompt { color: var(--accent); user-select: none }
+.terminal-cwd { padding: 0 10px 6px; color: var(--muted); font-size: .7rem }
+.activity-card .terminal-output { margin: 0; padding: 8px 10px; border-top: 1px solid var(--line); max-height: 320px; color: var(--muted) }
+.terminal-empty { padding: 6px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: .72rem; font-style: italic }
+
+.tool-code { margin-top: 8px }
+.code-gutter-wrap { display: flex; max-height: 360px; overflow: auto }
+.activity-card .code-gutter-wrap pre { margin: 0; max-height: none; overflow: visible; white-space: pre; font: 12px/1.55 var(--mono) }
+.activity-card .code-gutter-wrap pre:last-child { flex: 1; padding: 8px 12px 8px 4px }
+.code-gutter { flex: none; padding: 8px 8px 8px 10px; text-align: right; color: var(--muted); opacity: .55; user-select: none }
+.code-footer { padding: 5px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: .7rem }
+
+.plan-card { margin: 12px 0; padding: 11px 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel) }
+.plan-header { display: flex; align-items: center; gap: 8px; font-size: .8rem }
+.plan-header .tool-icon { color: var(--accent) }
+.plan-count { color: var(--muted); font-variant-numeric: tabular-nums }
+.plan-progress { flex: 1; max-width: 140px; height: 4px; margin-left: auto; border-radius: 999px; background: var(--panel-3); overflow: hidden }
+.plan-progress span { display: block; height: 100%; background: var(--accent); transition: width .3s ease }
+.plan-list { margin: 9px 0 0; padding: 0; list-style: none; font-size: .84rem }
+.plan-item { display: flex; align-items: flex-start; gap: 9px; padding: 3px 0; color: var(--muted) }
+.plan-dot { flex: none; width: 12px; height: 12px; margin-top: 4px; border: 1.5px solid currentColor; border-radius: 50% }
+.plan-item.done { color: var(--muted) }
+.plan-item.done > span:last-child { text-decoration: line-through; opacity: .75 }
+.plan-item.done .plan-dot { border-color: var(--added); background: var(--added) radial-gradient(circle, var(--bg) 0 1.5px, transparent 2px) }
+.plan-item.current { color: var(--text); font-weight: 600 }
+.plan-item.current .plan-dot { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 3px, transparent 3.5px); animation: pulse 1.5s infinite }
+
+.turn-footer .edits-summary { margin: -12px 0 26px }
+html.hide-usage .turn-footer .edits-summary { margin-top: 0 }
+.edits-summary { border: 1px solid var(--line); border-radius: 11px; background: var(--panel); font-size: .8rem }
+.edits-summary summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; list-style: none; cursor: pointer }
+.edits-summary summary::-webkit-details-marker { display: none }
+.edits-summary summary .tool-icon { color: var(--accent) }
+.edits-summary summary .disclosure-chevron { margin-left: auto }
+.edits-summary ul { margin: 0; padding: 4px 6px 8px; list-style: none; border-top: 1px solid var(--line) }
+.edits-summary li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; border-radius: 6px }
+.edits-summary li:hover { background: rgba(255, 255, 255, .04) }
+.edit-badge { display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; border-radius: 4px; font: 700 .64rem/1 var(--mono); background: var(--accent-soft); color: var(--accent) }
+.edit-created { background: var(--added-bg); color: var(--added) }
+.edit-deleted { background: var(--removed-bg); color: var(--removed) }
+.edit-name { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-family: var(--mono); font-size: .76rem }
+.edit-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .72rem }
+.edits-summary li .tool-stats { margin-left: auto }
+
+.progress-row { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; color: var(--muted); font-size: .8rem }
+.progress-spinner { flex: none; width: 13px; height: 13px; border: 2px solid var(--panel-3); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite }
+.progress-row.waiting .progress-spinner { animation: none; border-color: var(--accent); background: var(--accent-soft) }
+.progress-label { color: var(--text) }
+.progress-elapsed { font-variant-numeric: tabular-nums }
+.progress-hint { margin-left: auto; font-size: .7rem; opacity: .7 }
+@keyframes spin { to { transform: rotate(360deg) } }
+
+.prompt-queue { display: grid; gap: 5px; margin: 0 0 7px }
+.prompt-queue-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 6px 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: .8rem }
+.prompt-queue-badge { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: .66rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em }
+.prompt-queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.prompt-queue-item small { flex: none; color: var(--muted) }
+.prompt-queue-item button, .prompt-queue-paused button { flex: none; padding: 2px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: .74rem; cursor: pointer }
+.prompt-queue-item button:hover, .prompt-queue-paused button:hover { background: rgba(255, 255, 255, .08); color: var(--text) }
+.prompt-queue-paused { display: flex; align-items: center; gap: 6px; padding: 2px 4px; color: var(--muted); font-size: .74rem }
+.prompt-queue-paused span { flex: 1 }
+
+.file-option { grid-template-columns: 18px 1fr; align-items: center }
+.file-option > span { display: flex; align-items: baseline; gap: 8px; min-width: 0 }
+.file-option strong { flex: none; font-weight: 600 }
+.file-option small { grid-column: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.file-option-icon { width: 15px; height: 15px; color: var(--muted) }
+
+:root[data-theme="light"] .activity-card { background: #fff }
+:root[data-theme="light"] .tool-summary:hover, :root[data-theme="light"] .edits-summary li:hover { background: #f2f4fa }
+:root[data-theme="light"] .tool-copy:hover, :root[data-theme="light"] .prompt-queue-item button:hover, :root[data-theme="light"] .prompt-queue-paused button:hover { background: #e9edf7 }
+:root[data-theme="light"] .diff-view, :root[data-theme="light"] .terminal-block { background: #fff }
