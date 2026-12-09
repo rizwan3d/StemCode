@@ -61,9 +61,11 @@ public sealed class AgentJobService : BackgroundService
     {
         if (WebCommandPolicy.Reject(command) is { } reason) throw new ArgumentException(reason);
         EnsureNotBusy(conversationId);
+        string? workspace = (await _store.GetConversationAsync(conversationId))?.Workspace;
+        bool runsAsPrompt = WebCommandPolicy.RunsAsPrompt(command, workspace);
         await _store.AppendEventAsync(conversationId, "message", "user", command, name: "command");
         await _store.SetStatusAsync(conversationId, "queued");
-        Enqueue(new AgentJob(conversationId, command, true, []));
+        Enqueue(new AgentJob(conversationId, command, !runsAsPrompt, []));
         Notify(conversationId);
     }
 
@@ -426,10 +428,13 @@ public sealed class AgentJobService : BackgroundService
         else
         {
             string instructions = ComposeInstructions(settings.CustomInstructions, conversation.Instructions);
-            string prompt = ApplyInstructions(job.Content, instructions, runtime.SentInstructions);
+            // Slash prompts (custom commands, MCP prompts) and "!" shell lines are recognized
+            // only at the start of the input, so instructions wait for the next plain prompt.
+            bool directive = job.Content.TrimStart() is ['/' or '!', ..];
+            string prompt = directive ? job.Content : ApplyInstructions(job.Content, instructions, runtime.SentInstructions);
             runtime.ObservedAssistantText = false;
             ConversationTurnResult result = await runtime.Client.RunTurnAsync(prompt, job.Attachments, cancellationToken);
-            runtime.SentInstructions = instructions;
+            if (!directive) runtime.SentInstructions = instructions;
             await DrainEventsAsync(runtime);
 
             if (runtime.ActiveAssistantSequence is not null)

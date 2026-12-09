@@ -51,10 +51,34 @@ public static class WebCommandPolicy
         .Where(command => !Unsupported.ContainsKey(command.CommandName))
         .ToArray();
 
+    private static readonly HashSet<string> BuiltInNames = new(ReplCommandCatalog.All.Select(command => command.CommandName), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Workspace custom commands (<c>.stemcode/commands</c>) and MCP prompts
+    /// (<c>/mcp__server__prompt</c>) are expanded by the agent turn, not by the
+    /// command runner, so they must be sent as prompts.
+    /// </summary>
+    public static bool RunsAsPrompt(string commandText, string? workspace)
+    {
+        string name = CommandName(commandText);
+        if (name.Length == 0 || BuiltInNames.Contains(name)) return false;
+        if (name.StartsWith("mcp__", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.IsNullOrWhiteSpace(workspace)) return false;
+        try
+        {
+            return CustomSlashCommandService.List(workspace)
+                .Any(command => command.Command.TrimStart('/').Equals(name, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static string CommandName(string commandText) =>
+        commandText.TrimStart().TrimStart('/').Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+
     /// <summary>Returns a user-facing reason when the command cannot run here.</summary>
     public static string? Reject(string commandText)
     {
-        string name = commandText.TrimStart().TrimStart('/').Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+        string name = CommandName(commandText);
         return Unsupported.TryGetValue(name, out string? reason) ? $"/{name} is not available in StemCode Web. {reason}" : null;
     }
 }
