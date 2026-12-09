@@ -622,9 +622,16 @@ svg {
     max-width: 78%;
     padding: 11px 15px;
     border-radius: 18px 18px 4px 18px;
+    min-width: 0;
     background: var(--bubble);
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
     line-height: 1.5
+}
+
+.message.user .bubble.shell {
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+    font-size: .86em
 }
 
 .message.assistant {

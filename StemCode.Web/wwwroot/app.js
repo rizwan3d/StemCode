@@ -398,7 +398,7 @@ function renderEvent(event) {
     const content = role === "assistant" ? renderMarkdown(event.content) : escapeHtml(event.content);
     let attachments = "";
     if (role === "user" && event.data) { try { attachments = JSON.parse(event.data).map(item => `<span class="message-attachment">&#128206; ${escapeHtml(item.name)}</span>`).join("") } catch { } }
-    return `<article class="message ${role} ${status}" data-sequence="${sequence}">${role === "assistant" ? '<div class="message-label">StemCode</div>' : ""}<div class="${role === "user" ? "bubble" : "content markdown-body"}">${content}${attachments ? `<div class="message-attachments">${attachments}</div>` : ""}</div>${messageActions(event, role, sequence)}</article>`;
+    return `<article class="message ${role} ${status}" data-sequence="${sequence}">${role === "assistant" ? '<div class="message-label">StemCode</div>' : ""}<div class="${role === "user" ? `bubble${/^\s*!/.test(event.content || "") ? " shell" : ""}` : "content markdown-body"}">${content}${attachments ? `<div class="message-attachments">${attachments}</div>` : ""}</div>${messageActions(event, role, sequence)}</article>`;
   }
   if (event.type === "metrics") return renderMetrics(event, sequence);
   // A successful plan update is shown by the plan checklist itself.
