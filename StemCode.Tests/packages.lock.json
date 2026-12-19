@@ -545,6 +545,12 @@
           "Spectre.Console": "[0.54.0, )",
           "StemCode": "[1.0.0, )"
         }
+      },
+      "stemcode.web": {
+        "type": "Project",
+        "dependencies": {
+          "StemCode": "[1.0.0, )"
+        }
       }
     }
   }
