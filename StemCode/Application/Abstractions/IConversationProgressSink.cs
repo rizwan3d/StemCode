@@ -4,6 +4,9 @@ namespace StemCode.Application.Abstractions;
 
 public interface IConversationProgressSink
 {
+    Task<StemCode.Domain.Models.OpenAiTransport?> SelectTransportAsync(CancellationToken cancellationToken)
+        => Task.FromResult<StemCode.Domain.Models.OpenAiTransport?>(null);
+
     Task ReportAssistantMessageChunkAsync(
         string text,
         CancellationToken cancellationToken)
