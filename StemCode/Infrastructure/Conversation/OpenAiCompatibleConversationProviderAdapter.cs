@@ -60,7 +60,7 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
             {
                 OpenAiTransportCapabilityCache.Remove(key);
                 if (attempt != 0)
-                    throw new ConversationProviderException("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings.", ex);
+                    throw new ConversationProviderException("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings. In the interactive terminal, run /provider transport.", ex);
                 transport = transport == OpenAiTransport.Responses ? OpenAiTransport.ChatCompletions : OpenAiTransport.Responses;
             }
         }
