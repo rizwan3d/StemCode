@@ -16,7 +16,9 @@ internal sealed record OpenAiChatCompletionRequest(
     [property: JsonPropertyName("thinking")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatCompletionThinkingConfig? Thinking = null,
     [property: JsonPropertyName("enable_thinking")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? EnableThinking = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? EnableThinking = null,
+    [property: JsonPropertyName("stream")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Stream = null);
 
 /// <summary>
 /// Vendor thinking switch used by DeepSeek, Z.ai GLM and Moonshot Kimi: {"type": "enabled" | "disabled"}.
