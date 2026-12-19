@@ -106,6 +106,26 @@ public sealed class OpenAiCompatibleConversationProviderClientTests
     }
 
     [Fact]
+    public async Task ChatStream_Should_RejectIncompleteStream()
+    {
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n"));
+        Func<Task> read = () => ChatCompletionEventStreamParser.ReadResponseBodyAsync(stream, null, CancellationToken.None);
+        await read.Should().ThrowAsync<ConversationProviderException>().WithMessage("*ended before completion*");
+    }
+
+    [Fact]
+    public async Task ChatStream_Should_AcceptNonStreamingJson()
+    {
+        const string body = """{"choices":[{"message":{"content":"Hello"}}]}""";
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(body));
+        var result = await ChatCompletionEventStreamParser.ReadResponseBodyAsync(stream, null, CancellationToken.None);
+        result.AssistantMessageWasStreamed.Should().BeFalse();
+        using JsonDocument parsed = JsonDocument.Parse(result.ResponseBody);
+        parsed.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString().Should().Be("Hello");
+    }
+
+    [Fact]
     public async Task SendAsync_Should_PostChatCompletionsToV1Endpoint_When_CompatibleProviderBaseUrlHasNoPath()
     {
         RecordingHandler handler = new("""
