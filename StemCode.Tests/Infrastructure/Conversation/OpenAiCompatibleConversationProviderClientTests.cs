@@ -20,6 +20,51 @@ namespace StemCode.Tests.Infrastructure.Conversation;
 
 public sealed class OpenAiCompatibleConversationProviderClientTests
 {
+    [Theory]
+    [InlineData(OpenAiTransport.ChatCompletions, "ordinary-model", "chat/completions")]
+    [InlineData(OpenAiTransport.Responses, "ordinary-model", "responses")]
+    [InlineData(OpenAiTransport.Auto, "o3-pro", "responses")]
+    [InlineData(OpenAiTransport.Auto, "ordinary-model", "chat/completions")]
+    [InlineData(OpenAiTransport.ChatCompletions, "o3-pro", "chat/completions")]
+    public async Task SendAsync_Should_RespectCustomTransport(OpenAiTransport transport, string model, string endpoint)
+    {
+        RecordingHandler handler = new(endpoint == "responses"
+            ? """{"id":"r1","output":[{"type":"message","content":[{"type":"output_text","text":"Hello"}]}]}"""
+            : """{"id":"r1","choices":[{"message":{"content":"Hello"}}]}""");
+        using HttpClient client = new(handler);
+        await CreateSut(client).SendAsync(new ConversationProviderRequest(
+            new AgentProviderProfile(ProviderKind.OpenAiCompatible, "https://example.test/custom/v1", transport),
+            "test-key", model, [ConversationRequestMessage.User("Hello")], "Helpful.", []),
+            CancellationToken.None);
+        handler.RequestUri.Should().Be(new Uri("https://example.test/custom/v1/" + endpoint));
+        using JsonDocument body = JsonDocument.Parse(handler.RequestBody!);
+        body.RootElement.GetProperty("stream").GetBoolean().Should().BeTrue();
+        body.RootElement.TryGetProperty(endpoint == "responses" ? "input" : "messages", out _).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ChatStream_Should_AssembleTextAndToolArguments()
+    {
+        string sse = """
+            data: {"id":"r1","choices":[{"index":0,"delta":{"content":"Hello ","tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{"}}]}}]}
+
+            data: {"choices":[{"index":0,"delta":{"content":"world","tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}
+
+            data: [DONE]
+
+            """;
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(sse));
+        List<string> chunks = [];
+        var result = await ChatCompletionEventStreamParser.ReadResponseBodyAsync(stream,
+            (chunk, _) => { chunks.Add(chunk); return Task.CompletedTask; }, CancellationToken.None);
+        chunks.Should().Equal("Hello ", "world");
+        result.AssistantMessageWasStreamed.Should().BeTrue();
+        using JsonDocument document = JsonDocument.Parse(result.ResponseBody);
+        JsonElement message = document.RootElement.GetProperty("choices")[0].GetProperty("message");
+        message.GetProperty("content").GetString().Should().Be("Hello world");
+        message.GetProperty("tool_calls")[0].GetProperty("function").GetProperty("arguments").GetString().Should().Be("{}");
+    }
+
     [Fact]
     public async Task SendAsync_Should_PostChatCompletionsToV1Endpoint_When_CompatibleProviderBaseUrlHasNoPath()
     {
