@@ -37,7 +37,7 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
         ConversationProviderRequest request,
         CancellationToken cancellationToken)
     {
-        bool useResponses = request.ProviderProfile.ProviderKind == ProviderKind.OpenAi &&
+        bool useResponses = (request.ProviderProfile.ProviderKind is ProviderKind.OpenAi or ProviderKind.OpenAiCompatible) &&
             request.ProviderProfile.OpenAiTransport == OpenAiTransport.Responses;
         string requestBody = useResponses
             ? JsonSerializer.Serialize(
