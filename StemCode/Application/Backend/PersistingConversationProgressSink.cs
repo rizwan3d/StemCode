@@ -19,6 +19,9 @@ internal sealed class PersistingConversationProgressSink : IConversationProgress
         _session = session;
     }
 
+    public Task<StemCode.Domain.Models.OpenAiTransport?> SelectTransportAsync(CancellationToken cancellationToken)
+        => _inner.SelectTransportAsync(cancellationToken);
+
     public Task ReportAssistantMessageChunkAsync(
         string text,
         CancellationToken cancellationToken)
