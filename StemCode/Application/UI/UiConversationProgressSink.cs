@@ -14,22 +14,15 @@ public sealed class UiConversationProgressSink : IConversationProgressSink
 
     public async Task<StemCode.Domain.Models.OpenAiTransport?> SelectTransportAsync(CancellationToken cancellationToken)
     {
-        try
-        {
-            return await _uiBridge.RequestSelectionAsync(
-                new SelectionPromptRequest<StemCode.Domain.Models.OpenAiTransport>(
-                    "Select provider API transport",
-                    [
-                        new("Responses API", StemCode.Domain.Models.OpenAiTransport.Responses),
-                        new("Chat Completions API", StemCode.Domain.Models.OpenAiTransport.ChatCompletions)
-                    ],
-                    "Automatic detection failed. Confirm to save and retry this request."),
-                cancellationToken);
-        }
-        catch (StemCode.Application.Exceptions.PromptCancelledException)
-        {
-            return null;
-        }
+        return await _uiBridge.RequestSelectionAsync(
+            new SelectionPromptRequest<StemCode.Domain.Models.OpenAiTransport>(
+                "Select provider API transport",
+                [
+                    new("Responses API", StemCode.Domain.Models.OpenAiTransport.Responses),
+                    new("Chat Completions API", StemCode.Domain.Models.OpenAiTransport.ChatCompletions)
+                ],
+                "Neither endpoint was accepted. Check your provider's supported API and base URL. Choose a transport to retry the current request once, or cancel."),
+            cancellationToken);
     }
 
     public Task ReportAssistantReasoningAsync(
