@@ -633,11 +633,22 @@ function maybeGuideTransportSelection(conversation) {
   const key = conversation.id + ":" + failure.sequence;
   if (transportGuidanceSeen.has(key)) return;
   transportGuidanceSeen.add(key);
-  if (!window.confirm("Neither API endpoint was accepted. Open provider settings to choose Responses or Chat Completions manually?")) return;
-  openSettings();
-  const select = $("#transport-select");
-  $("#settings-status").textContent = "Choose Responses or Chat Completions, save your settings, then retry the request.";
-  select.focus();
+  const dialog = document.createElement("dialog");
+  dialog.setAttribute("aria-label", "Select API transport");
+  dialog.innerHTML = '<form method="dialog"><h2>Automatic API detection failed</h2><p>Neither endpoint was accepted. Select the API supported by your provider.</p><label><input type="radio" name="transport" value="Responses" checked> Responses API</label><p><label><input type="radio" name="transport" value="ChatCompletions"> Chat Completions API</label></p><button value="cancel">Cancel</button> <button value="choose">Continue to settings</button></form>';
+  dialog.addEventListener("close", () => {
+    const choice = dialog.querySelector("input:checked")?.value;
+    const accepted = dialog.returnValue === "choose";
+    dialog.remove();
+    if (!accepted || state.active?.id !== conversation.id || state.settings?.openAiTransport !== "Auto") return;
+    openSettings();
+    const select = $("#transport-select");
+    select.value = choice;
+    $("#settings-status").textContent = "Confirm by saving settings, then retry the request.";
+    select.focus();
+  }, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
 }
 function openSettings() { $("#settings-modal").classList.remove("hidden"); populateSettings() }
 function closeSettings() { if (state.settings.onboardingComplete) $("#settings-modal").classList.add("hidden") }
