@@ -2084,20 +2084,26 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
                 _transportConfigurationStore is not null &&
                 firstTokenAtUtc is null &&
                 session.ProviderProfile.OpenAiTransport == StemCode.Domain.Models.OpenAiTransport.Auto &&
-                exception.Message.Contains("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings.", StringComparison.Ordinal))
+                exception.RequiresTransportSelection && streamingRequest.ProviderProfile == session.ProviderProfile)
             {
-                var selected = await progressSink.SelectTransportAsync(timeoutSource.Token);
+                timeoutSource.Token.ThrowIfCancellationRequested();
+                timeoutSource.CancelAfter(Timeout.InfiniteTimeSpan);
+                var selected = await progressSink.SelectTransportAsync(cancellationToken);
                 if (selected is not (StemCode.Domain.Models.OpenAiTransport.Responses or StemCode.Domain.Models.OpenAiTransport.ChatCompletions))
-                    throw new OperationCanceledException("API transport selection cancelled.");
+                    throw;
+
+                cancellationToken.ThrowIfCancellationRequested();
+                timeoutSource.CancelAfter(settings.RequestTimeout);
 
                 var profile = session.ProviderProfile with { OpenAiTransport = selected.Value };
                 await _transportConfigurationStore.SaveAsync(new AgentConfiguration(
                     profile, session.ActiveModelId, session.ReasoningEffort, session.ActiveProviderName, session.ThinkingMode), timeoutSource.Token);
-                session.ReplaceProviderConfiguration(profile, session.ActiveModelId, session.AvailableModelIds,
+                session.ReplaceProviderConfiguration(profile, session.ActiveModelId, session.AvailableModelIds.ToArray(),
                     session.ModelContextWindowTokens, session.ModelContextMetadata, session.ActiveProviderName);
                 // Replay only the rejected provider request, never the enclosing turn or tool rounds.
-                payload = await _providerClient.SendAsync(streamingRequest with { ProviderProfile = profile }, timeoutSource.Token);
                 telemetry.AddProviderRetryCount(1);
+                await streamingRequest.OnProviderRetryAsync!(new ProviderRetryProgress(1, 1, $"Retrying with {selected.Value} API"), timeoutSource.Token);
+                payload = await _providerClient.SendAsync(streamingRequest with { ProviderProfile = profile }, timeoutSource.Token);
             }
             telemetry.AddProviderRetryCount(payload.RetryCount);
             return new ModelRequestExchange(
@@ -2120,7 +2126,7 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
             throw new ConversationProviderException(
                 $"The conversation request timed out after {settings.RequestTimeout.TotalSeconds:0} seconds.");
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             throw;
         }
