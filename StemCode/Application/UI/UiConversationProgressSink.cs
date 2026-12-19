@@ -14,6 +14,7 @@ public sealed class UiConversationProgressSink : IConversationProgressSink
 
     public async Task<StemCode.Domain.Models.OpenAiTransport?> SelectTransportAsync(CancellationToken cancellationToken)
     {
+        if (!_uiBridge.SupportsInteractiveTransportSelection) return null;
         return await _uiBridge.RequestSelectionAsync(
             new SelectionPromptRequest<StemCode.Domain.Models.OpenAiTransport>(
                 "Select provider API transport",
