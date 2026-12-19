@@ -1,4 +1,5 @@
 using StemCode.Application.Models;
+using StemCode.Application.Exceptions;
 using StemCode.Domain.Models;
 using StemCode.Infrastructure.StemCodeEnterprise;
 using System.Net.Http.Headers;
@@ -37,11 +38,38 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
         ConversationProviderRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.ProviderProfile.OpenAiTransport != OpenAiTransport.Auto ||
+            request.ProviderProfile.ProviderKind is not (ProviderKind.OpenAi or ProviderKind.OpenAiCompatible))
+            return await SendTransportAsync(request, request.ProviderProfile.OpenAiTransport == OpenAiTransport.Responses &&
+                request.ProviderProfile.ProviderKind is (ProviderKind.OpenAi or ProviderKind.OpenAiCompatible), cancellationToken);
+
         Uri baseUri = request.ProviderProfile.ResolveBaseUri();
-        JsonElement? catalog = request.ProviderProfile.OpenAiTransport == OpenAiTransport.Auto &&
-            request.ProviderProfile.ProviderKind is (ProviderKind.OpenAi or ProviderKind.OpenAiCompatible)
-            ? await OpenAiTransportCatalog.GetAsync(cancellationToken) : null;
-        bool useResponses = OpenAiTransportResolver.Resolve(request.ProviderProfile, baseUri, request.ModelId, catalog) == OpenAiTransport.Responses;
+        string key = OpenAiTransportCapabilityCache.Key(request.ProviderProfile.ProviderKind, baseUri, request.ModelId);
+        OpenAiTransport? cached = OpenAiTransportCapabilityCache.Get(key);
+        JsonElement? catalog = cached is null ? await OpenAiTransportCatalog.GetAsync(cancellationToken) : null;
+        OpenAiTransport transport = cached ?? OpenAiTransportResolver.Resolve(request.ProviderProfile, baseUri, request.ModelId, catalog);
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var result = await SendTransportAsync(request, transport == OpenAiTransport.Responses, cancellationToken);
+                OpenAiTransportCapabilityCache.Set(key, transport);
+                return result;
+            }
+            catch (ConversationProviderException ex) when (ex.Data["TransportEndpointUnsupported"] is true)
+            {
+                OpenAiTransportCapabilityCache.Remove(key);
+                if (attempt != 0)
+                    throw new ConversationProviderException("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings.", ex);
+                transport = transport == OpenAiTransport.Responses ? OpenAiTransport.ChatCompletions : OpenAiTransport.Responses;
+            }
+        }
+    }
+
+    private async Task<ConversationProviderPayload> SendTransportAsync(
+        ConversationProviderRequest request, bool useResponses, CancellationToken cancellationToken)
+    {
+        Uri baseUri = request.ProviderProfile.ResolveBaseUri();
         bool streamChat = !useResponses && (request.ProviderProfile.ProviderKind is ProviderKind.OpenAi or ProviderKind.OpenAiCompatible);
         string requestBody = useResponses
             ? JsonSerializer.Serialize(
