@@ -111,6 +111,26 @@ public sealed partial class WebStateStore
         finally { _gate.Release(); }
     }
 
+    // A running task may have been created before another browser changed provider settings.
+    // Save only the transport for the same provider, credentials and model.
+    public async Task SaveSelectedTransportAsync(WebSettings expected, OpenAiTransport transport)
+    {
+        if (transport is not (OpenAiTransport.Responses or OpenAiTransport.ChatCompletions)) return;
+        await _gate.WaitAsync();
+        try
+        {
+            if (_settings.Provider != expected.Provider || _settings.Model != expected.Model ||
+                _settings.BaseUrl != expected.BaseUrl || _settings.ProtectedApiKey != expected.ProtectedApiKey ||
+                !string.Equals(_settings.OpenAiTransport, expected.OpenAiTransport, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _settings.OpenAiTransport = transport.ToString();
+            _settings.UpdatedAt = DateTimeOffset.UtcNow;
+            await WriteAsync(_settingsPath, _settings);
+        }
+        finally { _gate.Release(); }
+    }
+
     public async Task<PublicSettings> SaveSettingsAsync(SaveSettingsRequest request)
     {
         ValidatedSettings validated = ValidateSettings(request);
@@ -626,7 +646,7 @@ public sealed partial class WebStateStore
 
         string transport = string.IsNullOrWhiteSpace(request.OpenAiTransport) ? nameof(OpenAiTransport.ChatCompletions) : request.OpenAiTransport.Trim();
         if (!Enum.TryParse(transport, true, out OpenAiTransport parsedTransport) || !Enum.IsDefined(parsedTransport))
-            throw new ArgumentException("The OpenAI transport must be ChatCompletions or Responses.");
+            throw new ArgumentException("The OpenAI transport must be Auto, Responses, or ChatCompletions.");
 
         return new ValidatedSettings(
             provider.ToString(),
