@@ -38,13 +38,15 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
         CancellationToken cancellationToken)
     {
         bool useResponses = (request.ProviderProfile.ProviderKind is ProviderKind.OpenAi or ProviderKind.OpenAiCompatible) &&
-            request.ProviderProfile.OpenAiTransport == OpenAiTransport.Responses;
+            (request.ProviderProfile.OpenAiTransport == OpenAiTransport.Responses ||
+             request.ProviderProfile.OpenAiTransport == OpenAiTransport.Auto && IsResponsesModel(request.ModelId));
+        bool streamChat = !useResponses && (request.ProviderProfile.ProviderKind is ProviderKind.OpenAi or ProviderKind.OpenAiCompatible);
         string requestBody = useResponses
             ? JsonSerializer.Serialize(
                 _payloadFactory.BuildResponsesRequest(request),
                 OpenAiConversationJsonContext.Default.OpenAiResponsesRequest)
             : JsonSerializer.Serialize(
-                _payloadFactory.BuildChatCompletionRequest(request),
+                _payloadFactory.BuildChatCompletionRequest(request) with { Stream = streamChat ? true : null },
                 OpenAiConversationJsonContext.Default.OpenAiChatCompletionRequest);
         string path = useResponses ? "responses" : "chat/completions";
         Uri baseUri = request.ProviderProfile.ResolveBaseUri();
@@ -84,8 +86,8 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
                 },
                 normalizeResponseBody: useResponses ? _responseNormalizer.NormalizeOpenAiResponsesBody : null,
                 onRetryAsync: request.OnProviderRetryAsync,
-                readResponseBodyAsync: useResponses ? OpenAiResponsesEventStreamParser.ReadResponseBodyAsync : null,
-                onAssistantMessageChunkAsync: useResponses ? request.OnAssistantMessageChunkAsync : null);
+                readResponseBodyAsync: useResponses ? OpenAiResponsesEventStreamParser.ReadResponseBodyAsync : streamChat ? ChatCompletionEventStreamParser.ReadResponseBodyAsync : null,
+                onAssistantMessageChunkAsync: useResponses || streamChat ? request.OnAssistantMessageChunkAsync : null);
         }
 
         return await _httpExecutor.ExecuteAsync(
@@ -100,8 +102,18 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
             cancellationToken,
             normalizeResponseBody: useResponses ? _responseNormalizer.NormalizeOpenAiResponsesBody : null,
             onRetryAsync: request.OnProviderRetryAsync,
-            readResponseBodyAsync: useResponses ? OpenAiResponsesEventStreamParser.ReadResponseBodyAsync : null,
-            onAssistantMessageChunkAsync: useResponses ? request.OnAssistantMessageChunkAsync : null);
+            readResponseBodyAsync: useResponses ? OpenAiResponsesEventStreamParser.ReadResponseBodyAsync : streamChat ? ChatCompletionEventStreamParser.ReadResponseBodyAsync : null,
+            onAssistantMessageChunkAsync: useResponses || streamChat ? request.OnAssistantMessageChunkAsync : null);
+    }
+
+    private static bool IsResponsesModel(string model)
+    {
+        string name = model.Split('/')[^1];
+        return name.StartsWith("o3-pro", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("o3-deep-research", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("o4-mini-deep-research", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("-codex", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("gpt-5-pro", StringComparison.OrdinalIgnoreCase);
     }
 
     private HttpRequestMessage CreateHttpRequest(
