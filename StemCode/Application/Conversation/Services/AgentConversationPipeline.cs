@@ -183,6 +183,7 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
     private readonly ITokenEstimator _tokenEstimator;
     private readonly IApiKeySecretStore _secretStore;
     private readonly IConversationProviderClient _providerClient;
+    private readonly IAgentConfigurationStore? _transportConfigurationStore;
     private readonly IConversationResponseMapper _responseMapper;
     private readonly ILifecycleHookService _lifecycleHookService;
     private readonly IToolExecutionPipeline _toolExecutionPipeline;
@@ -228,12 +229,14 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
         ISessionEventLogService? sessionEventLogService = null,
         HeadlessRunOverrides? headlessRunOverrides = null,
         StemCode.Application.Services.IOutputStyleService? outputStyleService = null,
-        IEnumerable<IConversationRequestTransformer>? requestTransformers = null)
+        IEnumerable<IConversationRequestTransformer>? requestTransformers = null,
+        IAgentConfigurationStore? transportConfigurationStore = null)
     {
         _timeProvider = timeProvider;
         _tokenEstimator = tokenEstimator;
         _secretStore = secretStore;
         _providerClient = providerClient;
+        _transportConfigurationStore = transportConfigurationStore;
         _responseMapper = responseMapper;
         _lifecycleHookService = lifecycleHookService ?? DisabledLifecycleHookService.Instance;
         _toolExecutionPipeline = toolExecutionPipeline;
@@ -2040,8 +2043,7 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
                 startedAtUtc,
                 cancellationToken);
 
-            ConversationProviderPayload payload = await _providerClient.SendAsync(
-                request with
+            ConversationProviderRequest streamingRequest = request with
                 {
                     OnAssistantMessageChunkAsync = async (text, textCancellationToken) =>
                     {
@@ -2072,8 +2074,31 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
                             retryCancellationToken);
                         await progressSink.ReportProviderRetryAsync(retryProgress, retryCancellationToken);
                     }
-                },
-                timeoutSource.Token);
+                };
+            ConversationProviderPayload payload;
+            try
+            {
+                payload = await _providerClient.SendAsync(streamingRequest, timeoutSource.Token);
+            }
+            catch (ConversationProviderException exception) when (
+                _transportConfigurationStore is not null &&
+                firstTokenAtUtc is null &&
+                session.ProviderProfile.OpenAiTransport == StemCode.Domain.Models.OpenAiTransport.Auto &&
+                exception.Message.Contains("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings.", StringComparison.Ordinal))
+            {
+                var selected = await progressSink.SelectTransportAsync(timeoutSource.Token);
+                if (selected is not (StemCode.Domain.Models.OpenAiTransport.Responses or StemCode.Domain.Models.OpenAiTransport.ChatCompletions))
+                    throw new OperationCanceledException("API transport selection cancelled.");
+
+                var profile = session.ProviderProfile with { OpenAiTransport = selected.Value };
+                await _transportConfigurationStore.SaveAsync(new AgentConfiguration(
+                    profile, session.ActiveModelId, session.ReasoningEffort, session.ActiveProviderName, session.ThinkingMode), timeoutSource.Token);
+                session.ReplaceProviderConfiguration(profile, session.ActiveModelId, session.AvailableModelIds,
+                    session.ModelContextWindowTokens, session.ModelContextMetadata, session.ActiveProviderName);
+                // Replay only the rejected provider request, never the enclosing turn or tool rounds.
+                payload = await _providerClient.SendAsync(streamingRequest with { ProviderProfile = profile }, timeoutSource.Token);
+                telemetry.AddProviderRetryCount(1);
+            }
             telemetry.AddProviderRetryCount(payload.RetryCount);
             return new ModelRequestExchange(
                 modelRequestId,
