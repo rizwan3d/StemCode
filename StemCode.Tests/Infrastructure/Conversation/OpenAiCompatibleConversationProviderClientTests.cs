@@ -23,8 +23,6 @@ public sealed class OpenAiCompatibleConversationProviderClientTests
     [Theory]
     [InlineData(OpenAiTransport.ChatCompletions, "ordinary-model", "chat/completions")]
     [InlineData(OpenAiTransport.Responses, "ordinary-model", "responses")]
-    [InlineData(OpenAiTransport.Auto, "o3-pro", "responses")]
-    [InlineData(OpenAiTransport.Auto, "ordinary-model", "chat/completions")]
     [InlineData(OpenAiTransport.ChatCompletions, "o3-pro", "chat/completions")]
     public async Task SendAsync_Should_RespectCustomTransport(OpenAiTransport transport, string model, string endpoint)
     {
@@ -40,6 +38,33 @@ public sealed class OpenAiCompatibleConversationProviderClientTests
         using JsonDocument body = JsonDocument.Parse(handler.RequestBody!);
         body.RootElement.GetProperty("stream").GetBoolean().Should().BeTrue();
         body.RootElement.TryGetProperty(endpoint == "responses" ? "input" : "messages", out _).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(ProviderKind.OpenAi, "https://api.openai.com/v1/", OpenAiTransport.Auto, OpenAiTransport.Responses)]
+    [InlineData(ProviderKind.OpenAi, "https://example.test/v1/", OpenAiTransport.Auto, OpenAiTransport.ChatCompletions)]
+    [InlineData(ProviderKind.OpenAiCompatible, "https://example.test/v1/", OpenAiTransport.Auto, OpenAiTransport.ChatCompletions)]
+    [InlineData(ProviderKind.OpenAi, "https://api.openai.com/v1/", OpenAiTransport.ChatCompletions, OpenAiTransport.ChatCompletions)]
+    [InlineData(ProviderKind.OpenAiCompatible, "https://example.test/v1/", OpenAiTransport.Responses, OpenAiTransport.Responses)]
+    public void TransportResolver_Should_RespectDefaultsAndOverrides(ProviderKind kind, string url, OpenAiTransport configured, OpenAiTransport expected)
+    {
+        OpenAiTransportResolver.Resolve(new AgentProviderProfile(kind, url, configured), new Uri(url), "o3-pro")
+            .Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("@ai-sdk/openai", "https://example.test/custom/v1/", "model-a", OpenAiTransport.Responses)]
+    [InlineData("@ai-sdk/openai-compatible", "https://example.test/custom/v1/", "model-a", OpenAiTransport.ChatCompletions)]
+    [InlineData("@ai-sdk/openai", "https://other.test/custom/v1/", "model-a", OpenAiTransport.ChatCompletions)]
+    [InlineData("@ai-sdk/openai", "https://example.test/custom/v1/", "unknown", OpenAiTransport.ChatCompletions)]
+    public void TransportResolver_Should_MatchCatalogByEndpointAndModel(string package, string url, string model, OpenAiTransport expected)
+    {
+        using JsonDocument catalog = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            gateway = new { api = "https://example.test/custom/v1", npm = package, models = new Dictionary<string, object> { ["model-a"] = new { } } }
+        }));
+        OpenAiTransportResolver.Resolve(new AgentProviderProfile(ProviderKind.OpenAiCompatible, url, OpenAiTransport.Auto),
+            new Uri(url), model, catalog.RootElement).Should().Be(expected);
     }
 
     [Fact]
