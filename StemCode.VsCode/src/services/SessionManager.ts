@@ -296,6 +296,17 @@ export class SessionManager extends EventEmitter {
                 isCancelling: false,
                 error: normalized.message
             });
+            if (!text.trim().startsWith('/') &&
+                normalized.message.includes('Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings.')) {
+                const action = await vscode.window.showWarningMessage(
+                    'Automatic API detection failed. Select the API supported by your provider.',
+                    'Select API transport');
+                if (action === 'Select API transport' && this.sessionId === sessionId && this.acpClient === client) {
+                    // Run directly within the current queued operation; sendPrompt would queue behind itself.
+                    await this.sendPromptCore('/provider transport');
+                    void vscode.window.showInformationMessage('Retry the original request after confirming your transport selection.');
+                }
+            }
             throw normalized;
         }
     }
@@ -612,7 +623,11 @@ export class SessionManager extends EventEmitter {
     private async handlePermissionRequest(client: AcpClient, message: AcpRequest): Promise<void> {
         const request = this.readPermissionRequest(message);
         try {
-            const resolution = await this.requestClientInput(request);
+            const resolution: ClientRequestResolution = request.title === "Select provider API transport"
+                ? await vscode.window.showQuickPick(request.options.map(option => ({ label: option.name, optionId: option.optionId })), {
+                    title: request.title, placeHolder: request.description, ignoreFocusOut: true
+                }).then(option => option ? { outcome: "selected" as const, optionId: option.optionId } : { outcome: "cancelled" as const })
+                : await this.requestClientInput(request);
             client.sendResponse(message.id, {
                 outcome: resolution.outcome === 'selected'
                     ? {

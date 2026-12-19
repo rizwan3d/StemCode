@@ -20,6 +20,111 @@ namespace StemCode.Tests.Infrastructure.Conversation;
 
 public sealed class OpenAiCompatibleConversationProviderClientTests
 {
+    [Theory]
+    [InlineData(OpenAiTransport.ChatCompletions, "ordinary-model", "chat/completions")]
+    [InlineData(OpenAiTransport.Responses, "ordinary-model", "responses")]
+    [InlineData(OpenAiTransport.ChatCompletions, "o3-pro", "chat/completions")]
+    public async Task SendAsync_Should_RespectCustomTransport(OpenAiTransport transport, string model, string endpoint)
+    {
+        RecordingHandler handler = new(endpoint == "responses"
+            ? """{"id":"r1","output":[{"type":"message","content":[{"type":"output_text","text":"Hello"}]}]}"""
+            : """{"id":"r1","choices":[{"message":{"content":"Hello"}}]}""");
+        using HttpClient client = new(handler);
+        await CreateSut(client).SendAsync(new ConversationProviderRequest(
+            new AgentProviderProfile(ProviderKind.OpenAiCompatible, "https://example.test/custom/v1", transport),
+            "test-key", model, [ConversationRequestMessage.User("Hello")], "Helpful.", []),
+            CancellationToken.None);
+        handler.RequestUri.Should().Be(new Uri("https://example.test/custom/v1/" + endpoint));
+        using JsonDocument body = JsonDocument.Parse(handler.RequestBody!);
+        body.RootElement.GetProperty("stream").GetBoolean().Should().BeTrue();
+        body.RootElement.TryGetProperty(endpoint == "responses" ? "input" : "messages", out _).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(ProviderKind.OpenAi, "https://api.openai.com/v1/", OpenAiTransport.Auto, OpenAiTransport.Responses)]
+    [InlineData(ProviderKind.OpenAi, "https://example.test/v1/", OpenAiTransport.Auto, OpenAiTransport.Responses)]
+    [InlineData(ProviderKind.OpenAiCompatible, "https://example.test/v1/", OpenAiTransport.Auto, OpenAiTransport.Responses)]
+    [InlineData(ProviderKind.OpenAi, "https://api.openai.com/v1/", OpenAiTransport.ChatCompletions, OpenAiTransport.ChatCompletions)]
+    [InlineData(ProviderKind.OpenAiCompatible, "https://example.test/v1/", OpenAiTransport.Responses, OpenAiTransport.Responses)]
+    public void TransportResolver_Should_RespectDefaultsAndOverrides(ProviderKind kind, string url, OpenAiTransport configured, OpenAiTransport expected)
+    {
+        OpenAiTransportResolver.Resolve(new AgentProviderProfile(kind, url, configured), new Uri(url), "o3-pro")
+            .Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("@ai-sdk/openai", "https://example.test/custom/v1/", "model-a", OpenAiTransport.Responses)]
+    [InlineData("@ai-sdk/openai-compatible", "https://example.test/custom/v1/", "model-a", OpenAiTransport.ChatCompletions)]
+    [InlineData("@ai-sdk/openai", "https://other.test/custom/v1/", "model-a", OpenAiTransport.Responses)]
+    [InlineData("@ai-sdk/openai", "https://example.test/custom/v1/", "unknown", OpenAiTransport.Responses)]
+    public void TransportResolver_Should_MatchCatalogByEndpointAndModel(string package, string url, string model, OpenAiTransport expected)
+    {
+        using JsonDocument catalog = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            gateway = new { api = "https://example.test/custom/v1", npm = package, models = new Dictionary<string, object> { ["model-a"] = new { } } }
+        }));
+        OpenAiTransportResolver.Resolve(new AgentProviderProfile(ProviderKind.OpenAiCompatible, url, OpenAiTransport.Auto),
+            new Uri(url), model, catalog.RootElement).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(405, "{}", true)]
+    [InlineData(501, "{}", true)]
+    [InlineData(404, "{\"error\":{\"code\":\"endpoint_not_found\"}}", true)]
+    [InlineData(400, "{\"error\":{\"code\":\"unsupported_api\"}}", true)]
+    [InlineData(404, "{\"error\":{\"code\":\"model_not_found\"}}", false)]
+    [InlineData(401, "{}", false)]
+    [InlineData(403, "{}", false)]
+    [InlineData(429, "{}", false)]
+    [InlineData(500, "{}", false)]
+    public void EndpointRejection_Should_OnlyAllowExplicitFallback(int status, string body, bool expected)
+    {
+        ConversationProviderHttpExecutor.IsUnsupportedEndpoint((HttpStatusCode)status, body).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ChatStream_Should_AssembleTextAndToolArguments()
+    {
+        string sse = """
+            data: {"id":"r1","choices":[{"index":0,"delta":{"content":"Hello ","tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{"}}]}}]}
+
+            data: {"choices":[{"index":0,"delta":{"content":"world","tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}
+
+            data: [DONE]
+
+            """;
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(sse));
+        List<string> chunks = [];
+        var result = await ChatCompletionEventStreamParser.ReadResponseBodyAsync(stream,
+            (chunk, _) => { chunks.Add(chunk); return Task.CompletedTask; }, CancellationToken.None);
+        chunks.Should().Equal("Hello ", "world");
+        result.AssistantMessageWasStreamed.Should().BeTrue();
+        using JsonDocument document = JsonDocument.Parse(result.ResponseBody);
+        JsonElement message = document.RootElement.GetProperty("choices")[0].GetProperty("message");
+        message.GetProperty("content").GetString().Should().Be("Hello world");
+        message.GetProperty("tool_calls")[0].GetProperty("function").GetProperty("arguments").GetString().Should().Be("{}");
+    }
+
+    [Fact]
+    public async Task ChatStream_Should_RejectIncompleteStream()
+    {
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n"));
+        Func<Task> read = () => ChatCompletionEventStreamParser.ReadResponseBodyAsync(stream, null, CancellationToken.None);
+        await read.Should().ThrowAsync<ConversationProviderException>().WithMessage("*ended before completion*");
+    }
+
+    [Fact]
+    public async Task ChatStream_Should_AcceptNonStreamingJson()
+    {
+        const string body = """{"choices":[{"message":{"content":"Hello"}}]}""";
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(body));
+        var result = await ChatCompletionEventStreamParser.ReadResponseBodyAsync(stream, null, CancellationToken.None);
+        result.AssistantMessageWasStreamed.Should().BeFalse();
+        using JsonDocument parsed = JsonDocument.Parse(result.ResponseBody);
+        parsed.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString().Should().Be("Hello");
+    }
+
     [Fact]
     public async Task SendAsync_Should_PostChatCompletionsToV1Endpoint_When_CompatibleProviderBaseUrlHasNoPath()
     {

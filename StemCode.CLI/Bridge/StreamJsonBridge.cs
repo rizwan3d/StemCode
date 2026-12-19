@@ -25,6 +25,8 @@ internal sealed class StreamJsonBridge : IUiBridge
         _output = output ?? throw new ArgumentNullException(nameof(output));
     }
 
+    public bool SupportsInteractiveTransportSelection => _inner.SupportsInteractiveTransportSelection;
+
     public Task<T> RequestSelectionAsync<T>(
         SelectionPromptRequest<T> request,
         CancellationToken cancellationToken)

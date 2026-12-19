@@ -41,6 +41,8 @@ public sealed class ConsoleBridge : IUiBridge
         _providerAuthKey = NormalizeOrNull(providerAuthKey);
     }
 
+    public bool SupportsInteractiveTransportSelection => !Console.IsInputRedirected;
+
     public async Task<T> RequestSelectionAsync<T>(
         SelectionPromptRequest<T> request,
         CancellationToken cancellationToken)

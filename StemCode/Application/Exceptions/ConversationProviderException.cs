@@ -4,6 +4,8 @@ namespace StemCode.Application.Exceptions;
 
 public sealed class ConversationProviderException : Exception
 {
+    public bool RequiresTransportSelection { get; init; }
+
     public ConversationProviderException(string message)
         : base(SecretRedactor.Redact(message))
     {

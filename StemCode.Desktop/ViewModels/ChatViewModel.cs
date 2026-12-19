@@ -660,6 +660,7 @@ public partial class ChatViewModel : ViewModelBase, IAsyncDisposable, IDesktopTr
     private async Task RunPromptAsync(ProjectInfo project, string text, IReadOnlyList<ComposerAttachment> attachments)
     {
         bool isCommand = IsBackendCommandText(project.Path, text);
+        bool needsTransportSelection = false;
         string? previousSessionId = _agentRunner.ActiveSessionId ?? _loadedSessionId;
 
         TranscriptItem userItem = new(
@@ -745,6 +746,7 @@ public partial class ChatViewModel : ViewModelBase, IAsyncDisposable, IDesktopTr
             CloseStreamingItem();
             MarkRunningToolsStopped();
             AddTranscript(new TranscriptItem(TranscriptKind.Error, exception.Message, project.Path));
+            needsTransportSelection = !isCommand && exception.Message.Contains("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings.", StringComparison.Ordinal);
             AddActivity("error", exception.ToString());
         }
         finally
@@ -768,6 +770,12 @@ public partial class ChatViewModel : ViewModelBase, IAsyncDisposable, IDesktopTr
             }
 
             RunCompleted?.Invoke(this, EventArgs.Empty);
+        }
+
+        if (needsTransportSelection && !IsRunning && ActiveProject?.Path == project.Path)
+        {
+            AddTranscript(new TranscriptItem(TranscriptKind.Notice, "Select the API supported by your provider, or cancel. Retry your original request after saving.", project.Path));
+            await RunPromptAsync(project, "/provider transport", []);
         }
     }
 
