@@ -6,6 +6,12 @@ The browser command picker reads the same command catalog used by the CLI and VS
 
 Attach up to 10 files (20 MB total) to a normal prompt, by picker, drag and drop, or pasting images from the clipboard. Images are sent to multimodal providers as native image attachments, and recognized text formats are also exposed to the agent as text. Conversations can be renamed, pinned, archived, or deleted from the top toolbar.
 
+## API transport
+
+For OpenAI or OpenAI-compatible providers, choose **Automatic detection**, **Responses API**, or **Chat Completions API** in provider settings. If automatic detection rejects both endpoints, confirm the supported transport in the inline selection prompt to retry the current provider request. Cancelling stops the interaction. Check your provider's base URL and supported API if the retry still fails.
+
+See [API transport selection and retry behavior](documentation.md#openai-api-transport) for the cache, fallback rules, and troubleshooting.
+
 ## Organizing tasks
 
 - **Folders**: create one with the folder button in the sidebar, then drag tasks onto it (or choose a folder in Chat controls). Deleting a folder keeps its tasks and moves them out of it.
