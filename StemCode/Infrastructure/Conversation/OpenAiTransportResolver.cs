@@ -52,9 +52,5 @@ internal static class OpenAiTransportResolver
     }
 
     private static OpenAiTransport Default(AgentProviderProfile profile, Uri baseUri)
-        => profile.ProviderKind == ProviderKind.OpenAi &&
-           baseUri.Scheme == Uri.UriSchemeHttps &&
-           string.Equals(baseUri.Host, "api.openai.com", StringComparison.OrdinalIgnoreCase) &&
-           baseUri.IsDefaultPort
-            ? OpenAiTransport.Responses : OpenAiTransport.ChatCompletions;
+        => OpenAiTransport.Responses;
 }
