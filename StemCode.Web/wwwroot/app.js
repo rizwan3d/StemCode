@@ -223,6 +223,7 @@ function connectEvents(id) {
     const previousStatus = state.active.status;
     state.active = JSON.parse(event.data);
     onStatusChange(previousStatus, state.active.status, state.active);
+    if (previousStatus !== state.active.status) maybeGuideTransportSelection(state.active);
     const known = state.conversations.find(c => c.id === id);
     if (known) Object.assign(known, { status: state.active.status, updatedAt: state.active.updatedAt, pinned: state.active.pinned, archived: state.active.archived, title: state.active.title, folderId: state.active.folderId, tags: state.active.tags });
     renderConversation(); renderSidebar(); syncControls();
@@ -622,6 +623,22 @@ function openWorkspace() { state.browsePath = state.workspace || state.bootstrap
 async function loadDirectory() { try { const listing = await api(`/workspaces?path=${encodeURIComponent(state.browsePath || "")}&showHidden=${$("#show-hidden").checked}`); state.browsePath = listing.path; state.browseSelection = listing.path; $("#directory-path").textContent = listing.path; let html = listing.parent ? `<button class="directory-row" data-path="${escapeHtml(listing.parent)}" data-nav="true"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span>Parent directory</span></button>` : ""; html += listing.entries.map(entry => `<button class="directory-row" data-path="${escapeHtml(entry.path)}"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg><span>${escapeHtml(entry.name)}</span></button>`).join(""); $("#directory-list").innerHTML = html || '<div class="directory-empty">No directories here</div>'; $$('.directory-row').forEach(row => { row.onclick = () => { if (row.dataset.nav) { state.browsePath = row.dataset.path; loadDirectory(); return } $$('.directory-row').forEach(x => x.classList.remove("selected")); row.classList.add("selected"); state.browseSelection = row.dataset.path }; row.ondblclick = () => { state.browsePath = row.dataset.path; loadDirectory() } }) } catch (error) { toast(error.message) } }
 async function createFolder() { const name = window.prompt("New folder name"); if (name === null) return; const folderName = name.trim(); if (!folderName) { toast("Enter a folder name"); return } try { const folder = await api("/workspaces", { method: "POST", body: JSON.stringify({ path: state.browsePath, name: folderName }) }); await loadDirectory(); const row = $$('.directory-row').find(item => item.dataset.path === folder.path); if (row) { $$('.directory-row').forEach(item => item.classList.remove("selected")); row.classList.add("selected"); row.scrollIntoView({ block: "nearest" }); state.browseSelection = folder.path } toast(`Created ${folder.name}`) } catch (error) { toast(error.message) } }
 function chooseWorkspace() { state.workspace = state.browseSelection || state.browsePath; $("#workspace-modal").classList.add("hidden"); loadWorkspaceProfiles(state.workspace); syncControls(); if (state.active?.workspace !== state.workspace) { state.active = null; state.eventSource?.close(); renderConversation(); renderSidebar() } if (typeof refreshWorkspaceTools === "function") refreshWorkspaceTools(); }
+const transportGuidanceSeen = new Set();
+function maybeGuideTransportSelection(conversation) {
+  if (state.settings?.openAiTransport !== "Auto" || BUSY.includes(conversation.status)) return;
+  const lastUser = (conversation.events || []).filter(e => e.type === "message" && e.role === "user").at(-1);
+  const failure = (conversation.events || []).filter(e => Number(e.sequence) > Number(lastUser?.sequence ?? -1) &&
+    typeof e.content === "string" && e.content.includes("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings.")).at(-1);
+  if (!failure) return;
+  const key = conversation.id + ":" + failure.sequence;
+  if (transportGuidanceSeen.has(key)) return;
+  transportGuidanceSeen.add(key);
+  if (!window.confirm("Neither API endpoint was accepted. Open provider settings to choose Responses or Chat Completions manually?")) return;
+  openSettings();
+  const select = $("#transport-select");
+  $("#settings-status").textContent = "Choose Responses or Chat Completions, save your settings, then retry the request.";
+  select.focus();
+}
 function openSettings() { $("#settings-modal").classList.remove("hidden"); populateSettings() }
 function closeSettings() { if (state.settings.onboardingComplete) $("#settings-modal").classList.add("hidden") }
 function providerChanged() {
