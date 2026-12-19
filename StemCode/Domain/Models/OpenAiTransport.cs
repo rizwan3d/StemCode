@@ -4,5 +4,6 @@ namespace StemCode.Domain.Models;
 public enum OpenAiTransport
 {
     ChatCompletions,
-    Responses
+    Responses,
+    Auto
 }
