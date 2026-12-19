@@ -42,8 +42,8 @@ public sealed class OpenAiCompatibleConversationProviderClientTests
 
     [Theory]
     [InlineData(ProviderKind.OpenAi, "https://api.openai.com/v1/", OpenAiTransport.Auto, OpenAiTransport.Responses)]
-    [InlineData(ProviderKind.OpenAi, "https://example.test/v1/", OpenAiTransport.Auto, OpenAiTransport.ChatCompletions)]
-    [InlineData(ProviderKind.OpenAiCompatible, "https://example.test/v1/", OpenAiTransport.Auto, OpenAiTransport.ChatCompletions)]
+    [InlineData(ProviderKind.OpenAi, "https://example.test/v1/", OpenAiTransport.Auto, OpenAiTransport.Responses)]
+    [InlineData(ProviderKind.OpenAiCompatible, "https://example.test/v1/", OpenAiTransport.Auto, OpenAiTransport.Responses)]
     [InlineData(ProviderKind.OpenAi, "https://api.openai.com/v1/", OpenAiTransport.ChatCompletions, OpenAiTransport.ChatCompletions)]
     [InlineData(ProviderKind.OpenAiCompatible, "https://example.test/v1/", OpenAiTransport.Responses, OpenAiTransport.Responses)]
     public void TransportResolver_Should_RespectDefaultsAndOverrides(ProviderKind kind, string url, OpenAiTransport configured, OpenAiTransport expected)
@@ -55,8 +55,8 @@ public sealed class OpenAiCompatibleConversationProviderClientTests
     [Theory]
     [InlineData("@ai-sdk/openai", "https://example.test/custom/v1/", "model-a", OpenAiTransport.Responses)]
     [InlineData("@ai-sdk/openai-compatible", "https://example.test/custom/v1/", "model-a", OpenAiTransport.ChatCompletions)]
-    [InlineData("@ai-sdk/openai", "https://other.test/custom/v1/", "model-a", OpenAiTransport.ChatCompletions)]
-    [InlineData("@ai-sdk/openai", "https://example.test/custom/v1/", "unknown", OpenAiTransport.ChatCompletions)]
+    [InlineData("@ai-sdk/openai", "https://other.test/custom/v1/", "model-a", OpenAiTransport.Responses)]
+    [InlineData("@ai-sdk/openai", "https://example.test/custom/v1/", "unknown", OpenAiTransport.Responses)]
     public void TransportResolver_Should_MatchCatalogByEndpointAndModel(string package, string url, string model, OpenAiTransport expected)
     {
         using JsonDocument catalog = JsonDocument.Parse(JsonSerializer.Serialize(new
@@ -65,6 +65,21 @@ public sealed class OpenAiCompatibleConversationProviderClientTests
         }));
         OpenAiTransportResolver.Resolve(new AgentProviderProfile(ProviderKind.OpenAiCompatible, url, OpenAiTransport.Auto),
             new Uri(url), model, catalog.RootElement).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(405, "{}", true)]
+    [InlineData(501, "{}", true)]
+    [InlineData(404, "{\"error\":{\"code\":\"endpoint_not_found\"}}", true)]
+    [InlineData(400, "{\"error\":{\"code\":\"unsupported_api\"}}", true)]
+    [InlineData(404, "{\"error\":{\"code\":\"model_not_found\"}}", false)]
+    [InlineData(401, "{}", false)]
+    [InlineData(403, "{}", false)]
+    [InlineData(429, "{}", false)]
+    [InlineData(500, "{}", false)]
+    public void EndpointRejection_Should_OnlyAllowExplicitFallback(int status, string body, bool expected)
+    {
+        ConversationProviderHttpExecutor.IsUnsupportedEndpoint((HttpStatusCode)status, body).Should().Be(expected);
     }
 
     [Fact]
