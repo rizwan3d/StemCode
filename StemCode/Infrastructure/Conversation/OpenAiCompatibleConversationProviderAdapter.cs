@@ -37,9 +37,11 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
         ConversationProviderRequest request,
         CancellationToken cancellationToken)
     {
-        bool useResponses = (request.ProviderProfile.ProviderKind is ProviderKind.OpenAi or ProviderKind.OpenAiCompatible) &&
-            (request.ProviderProfile.OpenAiTransport == OpenAiTransport.Responses ||
-             request.ProviderProfile.OpenAiTransport == OpenAiTransport.Auto && IsResponsesModel(request.ModelId));
+        Uri baseUri = request.ProviderProfile.ResolveBaseUri();
+        JsonElement? catalog = request.ProviderProfile.OpenAiTransport == OpenAiTransport.Auto &&
+            request.ProviderProfile.ProviderKind is (ProviderKind.OpenAi or ProviderKind.OpenAiCompatible)
+            ? await OpenAiTransportCatalog.GetAsync(cancellationToken) : null;
+        bool useResponses = OpenAiTransportResolver.Resolve(request.ProviderProfile, baseUri, request.ModelId, catalog) == OpenAiTransport.Responses;
         bool streamChat = !useResponses && (request.ProviderProfile.ProviderKind is ProviderKind.OpenAi or ProviderKind.OpenAiCompatible);
         string requestBody = useResponses
             ? JsonSerializer.Serialize(
@@ -49,7 +51,6 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
                 _payloadFactory.BuildChatCompletionRequest(request) with { Stream = streamChat ? true : null },
                 OpenAiConversationJsonContext.Default.OpenAiChatCompletionRequest);
         string path = useResponses ? "responses" : "chat/completions";
-        Uri baseUri = request.ProviderProfile.ResolveBaseUri();
         string authorizationValue = request.ApiKey;
         bool usesStemCodeEnterpriseCredentials = _stemCodeEnterpriseCredentialService?.CanResolve(request.ApiKey) == true;
 
@@ -104,16 +105,6 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
             onRetryAsync: request.OnProviderRetryAsync,
             readResponseBodyAsync: useResponses ? OpenAiResponsesEventStreamParser.ReadResponseBodyAsync : streamChat ? ChatCompletionEventStreamParser.ReadResponseBodyAsync : null,
             onAssistantMessageChunkAsync: useResponses || streamChat ? request.OnAssistantMessageChunkAsync : null);
-    }
-
-    private static bool IsResponsesModel(string model)
-    {
-        string name = model.Split('/')[^1];
-        return name.StartsWith("o3-pro", StringComparison.OrdinalIgnoreCase) ||
-            name.StartsWith("o3-deep-research", StringComparison.OrdinalIgnoreCase) ||
-            name.StartsWith("o4-mini-deep-research", StringComparison.OrdinalIgnoreCase) ||
-            name.Contains("-codex", StringComparison.OrdinalIgnoreCase) ||
-            name.StartsWith("gpt-5-pro", StringComparison.OrdinalIgnoreCase);
     }
 
     private HttpRequestMessage CreateHttpRequest(
