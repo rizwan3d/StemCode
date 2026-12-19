@@ -623,7 +623,11 @@ export class SessionManager extends EventEmitter {
     private async handlePermissionRequest(client: AcpClient, message: AcpRequest): Promise<void> {
         const request = this.readPermissionRequest(message);
         try {
-            const resolution = await this.requestClientInput(request);
+            const resolution: ClientRequestResolution = request.title === "Select provider API transport"
+                ? await vscode.window.showQuickPick(request.options.map(option => ({ label: option.name, optionId: option.optionId })), {
+                    title: request.title, placeHolder: request.description, ignoreFocusOut: true
+                }).then(option => option ? { outcome: "selected" as const, optionId: option.optionId } : { outcome: "cancelled" as const })
+                : await this.requestClientInput(request);
             client.sendResponse(message.id, {
                 outcome: resolution.outcome === 'selected'
                     ? {
