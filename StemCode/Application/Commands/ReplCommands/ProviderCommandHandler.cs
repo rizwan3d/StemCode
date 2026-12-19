@@ -29,7 +29,7 @@ internal sealed class ProviderCommandHandler : IReplCommandHandler
 
     public string Description => "List saved providers or switch the active session to another saved provider.";
 
-    public string Usage => "/provider [list|<name>]";
+    public string Usage => "/provider [list|transport|<name>]";
 
     public async Task<ReplCommandResult> ExecuteAsync(
         ReplCommandContext context,
@@ -37,6 +37,9 @@ internal sealed class ProviderCommandHandler : IReplCommandHandler
     {
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (context.Arguments.Count == 1 && string.Equals(context.Arguments[0], "transport", StringComparison.OrdinalIgnoreCase))
+            return await SelectTransportAsync(context, cancellationToken);
 
         IReadOnlyList<SavedProviderConfiguration> providers =
             await _configurationStore.ListProvidersAsync(cancellationToken);
@@ -86,6 +89,45 @@ internal sealed class ProviderCommandHandler : IReplCommandHandler
         }
 
         return await SwitchProviderAsync(provider, context, cancellationToken);
+    }
+
+    private async Task<ReplCommandResult> SelectTransportAsync(ReplCommandContext context, CancellationToken cancellationToken)
+    {
+        var session = context.Session;
+        if (session.ProviderProfile.ProviderKind is not (ProviderKind.OpenAi or ProviderKind.OpenAiCompatible))
+            return ReplCommandResult.Continue("This provider does not support API transport selection.", ReplFeedbackKind.Warning);
+
+        OpenAiTransport transport;
+        try
+        {
+            transport = await _selectionPrompt.PromptAsync(
+                new SelectionPromptRequest<OpenAiTransport>(
+                    "Select provider API transport",
+                    [
+                        new("Automatic detection", OpenAiTransport.Auto),
+                        new("Responses API", OpenAiTransport.Responses),
+                        new("Chat Completions API", OpenAiTransport.ChatCompletions)
+                    ],
+                    "Choose the API supported by your provider. Esc cancels.",
+                    DefaultIndex: session.ProviderProfile.OpenAiTransport switch
+                    {
+                        OpenAiTransport.Responses => 1,
+                        OpenAiTransport.ChatCompletions => 2,
+                        _ => 0
+                    }),
+                cancellationToken);
+        }
+        catch (PromptCancelledException)
+        {
+            return ReplCommandResult.Continue("API transport selection cancelled.", ReplFeedbackKind.Warning);
+        }
+
+        var profile = session.ProviderProfile with { OpenAiTransport = transport };
+        await _configurationStore.SaveAsync(new AgentConfiguration(
+            profile, session.ActiveModelId, session.ReasoningEffort, session.ActiveProviderName, session.ThinkingMode), cancellationToken);
+        session.ReplaceProviderConfiguration(profile, session.ActiveModelId, session.AvailableModelIds.ToArray(),
+            activeProviderName: session.ActiveProviderName);
+        return ReplCommandResult.Continue($"API transport set to {transport}. Retry your request when ready.");
     }
 
     private async Task<SavedProviderConfiguration> PromptForProviderAsync(
