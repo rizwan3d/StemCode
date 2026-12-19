@@ -126,7 +126,7 @@ internal sealed class ProviderCommandHandler : IReplCommandHandler
         await _configurationStore.SaveAsync(new AgentConfiguration(
             profile, session.ActiveModelId, session.ReasoningEffort, session.ActiveProviderName, session.ThinkingMode), cancellationToken);
         session.ReplaceProviderConfiguration(profile, session.ActiveModelId, session.AvailableModelIds.ToArray(),
-            activeProviderName: session.ActiveProviderName);
+            session.ModelContextWindowTokens, session.ModelContextMetadata, session.ActiveProviderName);
         return ReplCommandResult.Continue($"API transport set to {transport}. Retry your request when ready.");
     }
 
