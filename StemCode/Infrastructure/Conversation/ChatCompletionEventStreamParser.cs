@@ -16,7 +16,15 @@ internal static class ChatCompletionEventStreamParser
         JsonObject result = new();
         SortedDictionary<int, JsonObject> choices = [];
         Dictionary<int, SortedDictionary<int, JsonObject>> tools = [];
+        Dictionary<(JsonObject Target, string Key), StringBuilder> fragments = [];
         bool streamed = false, isSse = false, finished = false;
+
+        void Append(JsonObject target, string key, string value)
+        {
+            if (!fragments.TryGetValue((target, key), out StringBuilder? buffer))
+                fragments[(target, key)] = buffer = new StringBuilder();
+            buffer.Append(value);
+        }
 
         async Task ConsumeAsync()
         {
@@ -83,10 +91,11 @@ internal static class ChatCompletionEventStreamParser
 
         while (!finished && await reader.ReadLineAsync(cancellationToken) is string line)
         {
-            raw.AppendLine(line);
+            if (!isSse && !line.StartsWith("data:", StringComparison.Ordinal)) raw.AppendLine(line);
             if (line.Length == 0) await ConsumeAsync();
             else if (line.StartsWith("data:", StringComparison.Ordinal))
             {
+                if (!isSse) raw.Clear();
                 isSse = true;
                 if (data.Length > 0) data.Append('\n');
                 data.Append(line[5..].TrimStart(' '));
@@ -96,6 +105,8 @@ internal static class ChatCompletionEventStreamParser
         if (!isSse) return new StreamingResponseReadResult(raw.ToString(), false);
         if (!finished && (choices.Count == 0 || choices.Values.Any(c => c["finish_reason"] is null)))
             throw new ConversationProviderException("The chat completion stream ended before completion.");
+        foreach (var fragment in fragments)
+            fragment.Key.Target[fragment.Key.Key] = fragment.Value.ToString();
         JsonArray output = new();
         foreach (var pair in choices)
         {
@@ -111,6 +122,4 @@ internal static class ChatCompletionEventStreamParser
         return new StreamingResponseReadResult(result.ToJsonString(), streamed);
     }
 
-    private static void Append(JsonObject target, string key, string value)
-        => target[key] = (target[key]?.GetValue<string>() ?? string.Empty) + value;
 }
