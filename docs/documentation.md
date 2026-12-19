@@ -1830,5 +1830,5 @@ Two solution files exist: `StemCode.CrossPlatform.slnx` (core, CLI, desktop, and
 
 ## License
 
-StemCode is licensed under the Apache License 2.0. See [../LICENSE](../LICENSE.txt).
+StemCode is licensed under the Apache License 2.0. See [LICENSE.txt](../LICENSE.txt).
 
