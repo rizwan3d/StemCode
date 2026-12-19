@@ -54,14 +54,16 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
             {
                 var result = await SendTransportAsync(request, transport == OpenAiTransport.Responses, cancellationToken);
                 OpenAiTransportCapabilityCache.Set(key, transport);
-                return result;
+                return result with { RetryCount = result.RetryCount + attempt };
             }
             catch (ConversationProviderException ex) when (ex.Data["TransportEndpointUnsupported"] is true)
             {
                 OpenAiTransportCapabilityCache.Remove(key);
                 if (attempt != 0)
-                    throw new ConversationProviderException("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings. In the interactive terminal, run /provider transport.", ex);
+                    throw new ConversationProviderException("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings. Verify the base URL and model in your provider documentation, or run /provider transport.", ex) { RequiresTransportSelection = true };
                 transport = transport == OpenAiTransport.Responses ? OpenAiTransport.ChatCompletions : OpenAiTransport.Responses;
+                if (request.OnProviderRetryAsync is not null)
+                    await request.OnProviderRetryAsync(new ProviderRetryProgress(1, 1, $"Trying {transport} API after endpoint rejection"), cancellationToken);
             }
         }
     }
