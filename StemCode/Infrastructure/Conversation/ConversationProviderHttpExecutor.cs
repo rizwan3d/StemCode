@@ -369,7 +369,31 @@ internal sealed class ConversationProviderHttpExecutor : IConversationProviderHt
                     response.Headers,
                     _timeProvider.GetUtcNow())));
         failure.Data["TransportEndpointUnsupported"] = IsUnsupportedEndpoint(response.StatusCode, responseBody);
+        if ((response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity) && IsStreamingUnsupported(responseBody))
+            failure.Data["StreamingUnsupported"] = true;
         throw failure;
+    }
+
+    private static bool IsStreamingUnsupported(string body)
+    {
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            var root = json.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                !root.TryGetProperty("error", out var error) || error.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                !error.TryGetProperty("code", out var code) || code.ValueKind != System.Text.Json.JsonValueKind.String)
+                return false;
+
+            return code.GetString() switch
+            {
+                "streaming_not_supported" or "unsupported_streaming" => true,
+                "unsupported_parameter" or "unsupported_value" => error.TryGetProperty("param", out var param) &&
+                    param.ValueKind == System.Text.Json.JsonValueKind.String && param.GetString() == "stream",
+                _ => false
+            };
+        }
+        catch (System.Text.Json.JsonException) { return false; }
     }
 
     internal static bool IsUnsupportedEndpoint(HttpStatusCode status, string body)

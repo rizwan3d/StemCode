@@ -21,6 +21,53 @@ namespace StemCode.Tests.Infrastructure.Conversation;
 public sealed class OpenAiCompatibleConversationProviderClientTests
 {
     [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "unsupported_parameter")]
+    [InlineData(HttpStatusCode.UnprocessableEntity, "streaming_not_supported")]
+    public async Task SendAsync_Should_RetryWithoutStream_WhenStreamingIsRejected(HttpStatusCode status, string code)
+    {
+        SequenceHandler handler = new(
+            new HttpResponseMessage(status)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { error = new { code, param = "stream" } }))
+            },
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"choices":[{"message":{"content":"Hello"}}]}""")
+            });
+        using HttpClient client = new(handler);
+        var payload = await CreateSut(client).SendAsync(new ConversationProviderRequest(
+            new AgentProviderProfile(ProviderKind.OpenAiCompatible, "https://example.test/v1", OpenAiTransport.ChatCompletions),
+            "test-key", "model", [ConversationRequestMessage.User("Hello")], "Helpful.", []),
+            CancellationToken.None);
+
+        handler.RequestBodies.Should().HaveCount(2);
+        using var first = JsonDocument.Parse(handler.RequestBodies[0]!);
+        using var second = JsonDocument.Parse(handler.RequestBodies[1]!);
+        first.RootElement.GetProperty("stream").GetBoolean().Should().BeTrue();
+        second.RootElement.TryGetProperty("stream", out _).Should().BeFalse();
+        second.RootElement.GetProperty("messages").GetRawText().Should().Be(first.RootElement.GetProperty("messages").GetRawText());
+        payload.RetryCount.Should().Be(1);
+        payload.AssistantMessageWasStreamed.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SendAsync_Should_NotRetryWhenAnotherParameterIsRejected()
+    {
+        SequenceHandler handler = new(new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("""{"error":{"code":"unsupported_parameter","param":"tools"}}""")
+        });
+        using HttpClient client = new(handler);
+        Func<Task> send = () => CreateSut(client).SendAsync(new ConversationProviderRequest(
+            new AgentProviderProfile(ProviderKind.OpenAiCompatible, "https://example.test/v1", OpenAiTransport.ChatCompletions),
+            "test-key", "model", [ConversationRequestMessage.User("Hello")], "Helpful.", []),
+            CancellationToken.None);
+
+        await send.Should().ThrowAsync<ConversationProviderException>();
+        handler.RequestBodies.Should().ContainSingle();
+    }
+
+    [Theory]
     [InlineData(OpenAiTransport.ChatCompletions, "ordinary-model", "chat/completions")]
     [InlineData(OpenAiTransport.Responses, "ordinary-model", "responses")]
     [InlineData(OpenAiTransport.ChatCompletions, "o3-pro", "chat/completions")]

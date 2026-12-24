@@ -71,8 +71,26 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
     private async Task<ConversationProviderPayload> SendTransportAsync(
         ConversationProviderRequest request, bool useResponses, CancellationToken cancellationToken)
     {
-        Uri baseUri = request.ProviderProfile.ResolveBaseUri();
         bool streamChat = !useResponses && (request.ProviderProfile.ProviderKind is ProviderKind.OpenAi or ProviderKind.OpenAiCompatible);
+        try
+        {
+            return await SendRequestAsync(request, useResponses, streamChat, cancellationToken);
+        }
+        catch (ConversationProviderException ex) when (streamChat && ex.Data["StreamingUnsupported"] is true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (request.OnProviderRetryAsync is not null)
+                await request.OnProviderRetryAsync(new ProviderRetryProgress(1, 1, "Provider rejected streaming. Retrying without streaming."), cancellationToken);
+
+            var result = await SendRequestAsync(request, useResponses: false, streamChat: false, cancellationToken);
+            return result with { RetryCount = result.RetryCount + 1 };
+        }
+    }
+
+    private async Task<ConversationProviderPayload> SendRequestAsync(
+        ConversationProviderRequest request, bool useResponses, bool streamChat, CancellationToken cancellationToken)
+    {
+        Uri baseUri = request.ProviderProfile.ResolveBaseUri();
         string requestBody = useResponses
             ? JsonSerializer.Serialize(
                 _payloadFactory.BuildResponsesRequest(request),
