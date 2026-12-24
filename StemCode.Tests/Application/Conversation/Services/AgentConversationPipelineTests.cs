@@ -17,6 +17,52 @@ namespace StemCode.Tests.Application.Conversation.Services;
 
 public sealed class AgentConversationPipelineTests
 {
+    [Theory]
+    [InlineData(OpenAiTransport.Responses)]
+    [InlineData(OpenAiTransport.ChatCompletions)]
+    public async Task ProcessAsync_Should_RetryOnlyRejectedProviderRequest(OpenAiTransport selection)
+    {
+        ReplSessionContext session = CreateSession(transport: OpenAiTransport.Auto);
+        Mock<IApiKeySecretStore> secrets = new();
+        secrets.Setup(store => store.LoadAsync(It.IsAny<CancellationToken>())).ReturnsAsync("test-key");
+        Mock<IConversationConfigurationAccessor> settings = new();
+        settings.Setup(accessor => accessor.GetSettings()).Returns(CreateSettings());
+        Mock<IToolRegistry> tools = new();
+        tools.Setup(registry => registry.GetToolDefinitions()).Returns([]);
+        Mock<IAgentConfigurationStore> store = new();
+        store.Setup(config => config.SaveAsync(It.IsAny<AgentConfiguration>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        List<ConversationProviderRequest> requests = [];
+        Mock<IConversationProviderClient> provider = new();
+        provider.Setup(client => client.SendAsync(It.IsAny<ConversationProviderRequest>(), It.IsAny<CancellationToken>()))
+            .Returns<ConversationProviderRequest, CancellationToken>((request, _) =>
+            {
+                requests.Add(request);
+                if (requests.Count == 1)
+                    throw new ConversationProviderException("Transport selection needed.") { RequiresTransportSelection = true };
+                return Task.FromResult(new ConversationProviderPayload(ProviderKind.OpenAiCompatible, "{}", "resp_1"));
+            });
+        Mock<IConversationResponseMapper> mapper = new();
+        mapper.Setup(response => response.Map(It.IsAny<ConversationProviderPayload>()))
+            .Returns(new ConversationResponse("Done.", [], "resp_1"));
+        AgentConversationPipeline sut = CreateSut(TimeProvider.System, new HeuristicTokenEstimator(),
+            secrets.Object, provider.Object, mapper.Object, Mock.Of<IToolExecutionPipeline>(),
+            tools.Object, settings.Object, transportConfigurationStore: store.Object);
+        RecordingConversationProgressSink progress = new() { SelectedTransport = selection };
+
+        await sut.ProcessAsync("Do the task.", session, progress, CancellationToken.None);
+
+        requests.Should().HaveCount(2);
+        requests[0].ProviderProfile.OpenAiTransport.Should().Be(OpenAiTransport.Auto);
+        requests[1].ProviderProfile.OpenAiTransport.Should().Be(selection);
+        requests[1].Messages.Should().BeSameAs(requests[0].Messages);
+        session.ProviderProfile.OpenAiTransport.Should().Be(selection);
+        session.ConversationTurns.Should().ContainSingle();
+        store.Verify(config => config.SaveAsync(It.Is<AgentConfiguration>(value =>
+            value.ProviderProfile.OpenAiTransport == selection), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task ProcessAsync_Should_SendExactPromptWithoutToolsWorkspaceOrReasoning_ForNeutralSdkProfile()
     {
@@ -4199,7 +4245,8 @@ public sealed class AgentConversationPipelineTests
         ICodebaseIndexService? codebaseIndexService = null,
         CodebaseIndexSettings? codebaseIndexSettings = null,
         HeadlessRunOverrides? headlessRunOverrides = null,
-        IOutputStyleService? outputStyleService = null)
+        IOutputStyleService? outputStyleService = null,
+        IAgentConfigurationStore? transportConfigurationStore = null)
     {
         return new AgentConversationPipeline(
             timeProvider,
@@ -4222,7 +4269,8 @@ public sealed class AgentConversationPipelineTests
             codebaseIndexService: codebaseIndexService,
             codebaseIndexSettings: codebaseIndexSettings,
             headlessRunOverrides: headlessRunOverrides,
-            outputStyleService: outputStyleService);
+            outputStyleService: outputStyleService,
+            transportConfigurationStore: transportConfigurationStore);
     }
 
     private static Task<ConversationTurnResult> ProcessAsync(
@@ -4252,10 +4300,11 @@ public sealed class AgentConversationPipelineTests
         IAgentProfile? agentProfile = null,
         string? activeProviderName = null,
         string activeModelId = "gpt-5-mini",
-        IReadOnlyDictionary<string, int>? modelContextWindowTokens = null)
+        IReadOnlyDictionary<string, int>? modelContextWindowTokens = null,
+        OpenAiTransport transport = OpenAiTransport.ChatCompletions)
     {
         return new ReplSessionContext(
-            new AgentProviderProfile(ProviderKind.OpenAiCompatible, "https://provider.example.com/v1"),
+            new AgentProviderProfile(ProviderKind.OpenAiCompatible, "https://provider.example.com/v1", transport),
             activeModelId,
             [activeModelId, "gpt-4.1"],
             agentProfile,
@@ -4287,6 +4336,11 @@ public sealed class AgentConversationPipelineTests
 
     private sealed class RecordingConversationProgressSink : IConversationProgressSink
     {
+        public OpenAiTransport? SelectedTransport { get; init; }
+
+        public Task<OpenAiTransport?> SelectTransportAsync(CancellationToken cancellationToken)
+            => Task.FromResult(SelectedTransport);
+
         public List<string> AssistantReasoningUpdates { get; } = [];
 
         public List<ExecutionPlanProgress> PlanProgressUpdates { get; } = [];

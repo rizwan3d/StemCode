@@ -147,7 +147,7 @@ internal sealed class ConversationProviderHttpExecutor : IConversationProviderHt
                         continue;
                     }
 
-                    if (IsRetryableStatusCode(response.StatusCode) && attempt < MaxRetryAttempts)
+                    if (!IsUnsupportedEndpoint(response.StatusCode, responseBody) && IsRetryableStatusCode(response.StatusCode) && attempt < MaxRetryAttempts)
                     {
                         retryCount++;
                         TimeSpan retryDelay = CalculateRetryDelay(retryCount, response.Headers.RetryAfter);
@@ -360,7 +360,7 @@ internal sealed class ConversationProviderHttpExecutor : IConversationProviderHt
         HttpResponseMessage response,
         string responseBody)
     {
-        throw new ConversationProviderException(
+        var failure = new ConversationProviderException(
             ProviderErrorMessageFormatter.FormatHttpFailure(
                 providerKind,
                 response.StatusCode,
@@ -368,6 +368,47 @@ internal sealed class ConversationProviderHttpExecutor : IConversationProviderHt
                 ProviderRateLimitInfo.FromHeaders(
                     response.Headers,
                     _timeProvider.GetUtcNow())));
+        failure.Data["TransportEndpointUnsupported"] = IsUnsupportedEndpoint(response.StatusCode, responseBody);
+        if ((response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity) && IsStreamingUnsupported(responseBody))
+            failure.Data["StreamingUnsupported"] = true;
+        throw failure;
+    }
+
+    private static bool IsStreamingUnsupported(string body)
+    {
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            var root = json.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                !root.TryGetProperty("error", out var error) || error.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                !error.TryGetProperty("code", out var code) || code.ValueKind != System.Text.Json.JsonValueKind.String)
+                return false;
+
+            return code.GetString() switch
+            {
+                "streaming_not_supported" or "unsupported_streaming" => true,
+                "unsupported_parameter" or "unsupported_value" => error.TryGetProperty("param", out var param) &&
+                    param.ValueKind == System.Text.Json.JsonValueKind.String && param.GetString() == "stream",
+                _ => false
+            };
+        }
+        catch (System.Text.Json.JsonException) { return false; }
+    }
+
+    internal static bool IsUnsupportedEndpoint(HttpStatusCode status, string body)
+    {
+        if (status is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented) return true;
+        if (status is not (HttpStatusCode.NotFound or HttpStatusCode.BadRequest)) return false;
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            var root = json.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object || !root.TryGetProperty("error", out var error) || error.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+            return error.TryGetProperty("code", out var code) && code.ValueKind == System.Text.Json.JsonValueKind.String &&
+                code.GetString() is "unsupported_endpoint" or "endpoint_not_found" or "unsupported_api" or "route_not_found";
+        }
+        catch (System.Text.Json.JsonException) { return false; }
     }
 
     private void LogDebugApiRequest(

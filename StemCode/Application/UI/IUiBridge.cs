@@ -4,6 +4,9 @@ namespace StemCode.Application.UI;
 
 public interface IUiBridge
 {
+    // Automatic recovery must never prompt a non-interactive caller.
+    bool SupportsInteractiveTransportSelection => true;
+
     Task<T> RequestSelectionAsync<T>(
         SelectionPromptRequest<T> request,
         CancellationToken cancellationToken);

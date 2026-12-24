@@ -188,6 +188,13 @@ public static partial class Program
                     appState.ResetTurnCancellation();
                     appState.IsTurnInterruptPending = false;
                     appState.AddSystemMessage($"StemCode error: {exception.Message}");
+                    if (exception.Message.Contains("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings.", StringComparison.Ordinal) &&
+                        appState.Running && appState.IsReady && appState.ActiveModal is null)
+                    {
+                        appState.AddSystemMessage("Choose an API transport or press Esc to cancel. Retry the original request after saving.");
+                        HandleCommand(appState, "/provider transport");
+                        return;
+                    }
                     TryStartNextPendingSubmission(appState);
                 });
             }

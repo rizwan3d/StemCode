@@ -824,6 +824,22 @@ namespace StemCode.VS.ToolWindows
             {
                 _log.Error("Prompt failed", ex);
                 AddSystemMessage($"Error: {ex.Message}");
+                if (!_disposed && !prompt.TrimStart().StartsWith("/", StringComparison.Ordinal) &&
+                    ex.Message.IndexOf("Neither API endpoint was accepted. Select Responses or Chat Completions manually in provider settings.", StringComparison.Ordinal) >= 0)
+                {
+                    AddSystemMessage("Automatic API detection failed. Choose the API supported by your provider, or cancel.");
+                    try
+                    {
+                        // The existing ACP selection request opens the native WPF interaction modal.
+                        await _agentService.SendPromptAsync("/provider transport");
+                        AddSystemMessage("Retry the original request when ready.");
+                    }
+                    catch (Exception selectionError)
+                    {
+                        _log.Warn("API transport selection failed.", selectionError);
+                        AddSystemMessage($"Transport selection failed: {selectionError.Message}");
+                    }
+                }
             }
             finally
             {

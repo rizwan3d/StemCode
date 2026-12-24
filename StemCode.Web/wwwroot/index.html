@@ -162,7 +162,7 @@
           <label>Provider<select id="provider-select" required></select></label>
           <label>API key<input id="api-key-input" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved key"><small>Encrypted at rest with ASP.NET Core Data Protection.</small></label>
           <label>Base URL<input id="base-url-input" type="url" placeholder="Provider default"></label>
-          <label id="transport-row" class="hidden">API<select id="transport-select"><option value="ChatCompletions">Chat Completions</option><option value="Responses">Responses</option></select><small>Use Responses for models that are only offered through the OpenAI Responses API.</small></label>
+          <label id="transport-row" class="hidden">API<select id="transport-select"><option value="ChatCompletions">Chat Completions</option><option value="Responses">Responses</option><option value="Auto">Automatic</option></select><small>Use Responses for models that are only offered through the OpenAI Responses API.</small></label>
         </section>
         <section class="settings-section hidden" data-pane="agent">
           <label>Default profile<select id="settings-profile"><option value="build">Build</option><option value="plan">Plan</option><option value="review">Review</option><option value="explore">Explore</option><option value="general">General</option></select></label>

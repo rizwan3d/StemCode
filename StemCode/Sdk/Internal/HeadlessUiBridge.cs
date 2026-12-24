@@ -25,6 +25,8 @@ internal sealed class HeadlessUiBridge : IUiBridge
         _interactionHandler = interactionHandler;
     }
 
+    public bool SupportsInteractiveTransportSelection => _interactionHandler is not null;
+
     public Task<T> RequestSelectionAsync<T>(
         SelectionPromptRequest<T> request,
         CancellationToken cancellationToken)

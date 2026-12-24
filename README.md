@@ -81,6 +81,7 @@ Use it when you want one agent experience across:
 - [Providers](#providers)
 - [Built For Control](#built-for-control)
 - [Documentation](#documentation)
+- [Web interface](#web-interface)
 - [Contributing](#contributing)
 - [Support](#support)
 - [License](#license)
@@ -344,6 +345,8 @@ StemCode supports:
 - LM Studio
 - Ollama Cloud
 - OpenAI-compatible providers
+
+For OpenAI and custom OpenAI-compatible endpoints, choose Responses, Chat Completions, or Automatic detection. See [API transport selection and retry behavior](docs/documentation.md#openai-api-transport) for setup and troubleshooting.
 
 ## Built For Control
 

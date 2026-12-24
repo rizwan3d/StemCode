@@ -19,6 +19,8 @@ This guide contains the setup, reference, and technical material for StemCode. T
 - [Code Intelligence](#code-intelligence)
 - [Codebase Indexing](#codebase-indexing)
 - [Providers and Models](#providers-and-models)
+  - [OpenAI API transport](#openai-api-transport)
+- [Web interface](web-interface.md)
 - [Profiles and Subagents](#profiles-and-subagents)
 - [Permissions and Sandboxing](#permissions-and-sandboxing)
 - [Workspace Files](#workspace-files)
@@ -84,7 +86,7 @@ bun add -g stemcode
 pnpm add -g stemcode
 ```
 
-The [`stemcode`](packaging/npm) package is a thin installer. On `postinstall` (or on the first `stemcode` run) it downloads the matching `StemCode.CLI-<rid>.zip` release asset, verifies it against the published `SHA256SUMS`, and unpacks the binary — no .NET toolchain required. Because `bun install` skips `postinstall` scripts by default, bun fetches the binary lazily the first time you run `stemcode`. Supported targets: `win-x64`, `osx-x64`, `osx-arm64`, `linux-x64`, `linux-arm64`. Useful overrides: `STEMCODE_SKIP_DOWNLOAD=1`, `STEMCODE_CLI_TAG`, `STEMCODE_CLI_BASE_URL`.
+The [`stemcode`](../packaging/npm) package is a thin installer. On `postinstall` (or on the first `stemcode` run) it downloads the matching `StemCode.CLI-<rid>.zip` release asset, verifies it against the published `SHA256SUMS`, and unpacks the binary — no .NET toolchain required. Because `bun install` skips `postinstall` scripts by default, bun fetches the binary lazily the first time you run `stemcode`. Supported targets: `win-x64`, `osx-x64`, `osx-arm64`, `linux-x64`, `linux-arm64`. Useful overrides: `STEMCODE_SKIP_DOWNLOAD=1`, `STEMCODE_CLI_TAG`, `STEMCODE_CLI_BASE_URL`.
 
 #### NuGet library
 
@@ -964,6 +966,26 @@ StemCode stores a provider profile locally and discovers models from that provid
 
 Use the terminal F2 or `/models` picker, `/use <model>`, or the desktop model control to switch models. The active model is stored with the local configuration and section state. If a preferred model is unavailable, StemCode falls back to a discovered model when possible.
 
+### OpenAI API transport
+
+The transport controls which API StemCode calls for OpenAI and custom OpenAI-compatible providers. It does not change your selected model or API key.
+
+| Setting | When to use it |
+| --- | --- |
+| **Chat Completions** | Your provider supports `/chat/completions`. This remains the default configuration. |
+| **Responses** | Your provider supports `/responses`, including compatible servers exposing that API. |
+| **Automatic detection** | You are unsure which endpoint your provider supports. StemCode tries a cached successful transport, then catalog metadata where available, and defaults to Responses when neither is known. |
+
+Choose the setting in [Web settings](web-interface.md) or run `/provider transport` in an interactive CLI/TUI, desktop, or IDE session. VS Code presents the shared interaction as a native Quick Pick; Visual Studio uses the existing interaction UI.
+
+In Auto mode, StemCode caches the successful endpoint for seven days per provider kind, base URL and model. An uncached lookup may fetch public model metadata from [models.dev](https://models.dev/); it does not send your prompts or API key to the catalog. If a provider explicitly reports an unsupported endpoint, StemCode tries the other endpoint once. Authentication, rate limits, model errors and general network failures do not trigger an API switch.
+
+If both endpoints reject the request, interactive clients can ask you to confirm a transport. The current provider request is then retried once without submitting the whole conversation turn again or replaying earlier tools. Cancel to stop. If the selected API still fails, check the provider's base URL, model, credentials and endpoint documentation before sending another request. Headless callers should specify a transport directly when automatic detection cannot resolve it.
+
+Chat Completions requests to these providers use streaming when available. StemCode assembles text and tool-call fragments and also accepts ordinary JSON responses. Explicit transport choices bypass automatic detection and its catalog lookup.
+
+For the official API formats, refer to the [Responses API reference](https://platform.openai.com/docs/api-reference/responses) and [Chat Completions API reference](https://platform.openai.com/docs/api-reference/chat).
+
 ### DeepSeek Tool-Argument Repair
 
 When the active provider is DeepSeek (or the active model id contains `deepseek`), StemCode runs a provider-specific repair pass over tool-call arguments before executing the tool. DeepSeek models sometimes emit arguments that do not match the tool schema — for example wrapping a plain path or value in Markdown auto-link syntax such as `[text](path)`. The repair layer normalizes these against the tool's JSON schema so the call still runs correctly. The pass is a no-op for other providers and only rewrites arguments when a repair is actually needed.
@@ -1808,5 +1830,5 @@ Two solution files exist: `StemCode.CrossPlatform.slnx` (core, CLI, desktop, and
 
 ## License
 
-StemCode is licensed under the Apache License 2.0. See [../LICENSE](../LICENSE).
+StemCode is licensed under the Apache License 2.0. See [LICENSE.txt](../LICENSE.txt).
 

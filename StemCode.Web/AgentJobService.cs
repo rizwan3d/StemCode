@@ -520,7 +520,7 @@ public sealed class AgentJobService : BackgroundService
 
     private async Task<RuntimeState> CreateRuntimeAsync(Guid id, Lane lane, string workspace, string? resumeSessionId, WebSettings settings, string apiKey, string fingerprint, CancellationToken cancellationToken)
     {
-        WebInteractionHandler interactions = new(id, _store, () => Notify(id), () => lane.Slot, _logger);
+        WebInteractionHandler interactions = new(id, _store, () => Notify(id), () => lane.Slot, _logger, settings);
         StemCodeClientBuilder builder = StemCodeClient.CreateBuilder()
             .UseProvider(WebProviders.CreateProfile(settings), apiKey, settings.Model)
             .WithWorkspace(workspace)
@@ -871,16 +871,18 @@ public sealed class AgentJobService : BackgroundService
         private readonly WebStateStore _store;
         private readonly Action _notify;
         private readonly Func<JobSlot?> _slot;
+        private readonly WebSettings _settingsAtStart;
         private readonly ILogger _logger;
         private readonly ConcurrentDictionary<string, PendingInteraction> _pending = new(StringComparer.Ordinal);
 
-        public WebInteractionHandler(Guid conversationId, WebStateStore store, Action notify, Func<JobSlot?> slot, ILogger logger)
+        public WebInteractionHandler(Guid conversationId, WebStateStore store, Action notify, Func<JobSlot?> slot, ILogger logger, WebSettings settingsAtStart)
         {
             _conversationId = conversationId;
             _store = store;
             _notify = notify;
             _slot = slot;
             _logger = logger;
+            _settingsAtStart = settingsAtStart;
         }
 
         public async Task<T> ProvideSelectionAsync<T>(SelectionPromptRequest<T> request, CancellationToken cancellationToken)
@@ -941,6 +943,10 @@ public sealed class AgentJobService : BackgroundService
                     await CompleteAsync(item.Sequence, "Cancelled", "cancelled");
                     throw new InvalidOperationException("The selected option is not valid.");
                 }
+                if (request.Title == "Select provider API transport" &&
+                    request.Options[selected].Value is StemCode.Domain.Models.OpenAiTransport transport)
+                    await _store.SaveSelectedTransportAsync(_settingsAtStart, transport);
+
                 await CompleteAsync(item.Sequence, request.Options[selected].Label, "complete");
                 return request.Options[selected].Value;
             }
