@@ -80,7 +80,7 @@ public sealed class WebWorkspaceToolsTests : IDisposable
     public async Task Git_NonRepositoryIsReported()
     {
         if (!GitAvailable()) return;
-        string outside = Path.Combine(Path.GetTempPath(), "stemcode-no-repo-" + Guid.NewGuid().ToString("N"));
+        string outside = Path.Combine(_directory, "stemcode-no-repo-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(outside);
         try
         {
