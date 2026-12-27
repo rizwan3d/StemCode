@@ -18,6 +18,24 @@ namespace StemCode.Tests.Infrastructure.Models;
 public sealed class OpenAiCompatibleModelProviderClientTests
 {
     [Fact]
+    public async Task GetAvailableModelsAsync_Should_PreserveQualifiedCustomIdsAndMetadata()
+    {
+        RecordingHandler handler = new("""
+            { "data": [{ "id": "team/custom-model", "context_length": 32768 }] }
+            """);
+        OpenAiCompatibleModelProviderClient sut = CreateSut(new HttpClient(handler));
+        IReadOnlyList<AvailableModel> models = await sut.GetAvailableModelsAsync(
+            new AgentProviderProfile(ProviderKind.OpenAiCompatible, "https://gateway.example/v1"),
+            "placeholder-key", CancellationToken.None);
+
+        handler.RequestUri.Should().Be(new Uri("https://gateway.example/v1/models"));
+        handler.AuthorizationHeader.Should().Be("Bearer placeholder-key");
+        models.Should().ContainSingle();
+        models[0].Id.Should().Be("team/custom-model");
+        models[0].ContextWindowTokens.Should().Be(32768);
+    }
+
+    [Fact]
     public async Task GetAvailableModelsAsync_Should_RequestV1Models_When_CompatibleProviderBaseUrlHasNoPath()
     {
         RecordingHandler handler = new("""
