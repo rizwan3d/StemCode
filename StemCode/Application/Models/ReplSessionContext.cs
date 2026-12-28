@@ -872,6 +872,28 @@ public sealed class ReplSessionContext
         return compactedTurnCount;
     }
 
+    public void CompactConversationPrefix(int turnCount, string summary)
+    {
+        if (turnCount <= 0 || turnCount >= _conversationTurns.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(turnCount));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(summary);
+        ConversationSectionTurn[] retainedTurns = _conversationTurns.Skip(turnCount).ToArray();
+        _conversationTurns.Clear();
+        _conversationHistory.Clear();
+        AddStoredTurn(new ConversationSectionTurn(
+            "Compacted previous conversation",
+            summary.Trim()));
+        foreach (ConversationSectionTurn turn in retainedTurns)
+        {
+            AddStoredTurn(turn);
+        }
+
+        IsPersistedStateDirty = true;
+    }
+
     public void RecordFileContext(SessionFileContext context)
     {
         ArgumentNullException.ThrowIfNull(context);

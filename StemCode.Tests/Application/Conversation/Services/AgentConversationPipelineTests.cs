@@ -703,20 +703,25 @@ public sealed class AgentConversationPipelineTests
             $"Current task: {new string('z', 1_400)}",
             session);
 
-        requests.Should().ContainSingle();
-        requests[0].Messages.Should().NotContain(message =>
-            message.Content != null &&
-            message.Content.Contains("Earlier conversation summary:", StringComparison.Ordinal));
-        requests[0].Messages.Should().NotContain(message =>
-            string.Equals(message.Content, session.ConversationTurns[0].UserInput, StringComparison.Ordinal));
-        requests[0].Messages.Should().Contain(message =>
+        requests.Should().HaveCountGreaterThan(1);
+        requests[0].AvailableTools.Should().BeEmpty();
+        requests[0].Messages[0].Content.Should().Contain("Historic user turn 1:");
+        ConversationProviderRequest finalRequest = requests[^1];
+        finalRequest.Messages.Should().Contain(message =>
+            message.Content == "Compacted previous conversation");
+        finalRequest.Messages.Should().Contain(message =>
+            message.Role == "assistant" && message.Content == "Done.");
+        finalRequest.Messages.Should().Contain(message =>
             message.Content != null &&
             message.Content.Contains("Historic user turn 6:", StringComparison.Ordinal));
-        requests[0].Messages.Should().Contain(message =>
+        finalRequest.Messages.Should().Contain(message =>
             message.Content != null &&
             message.Content.Contains("Historic assistant turn 6:", StringComparison.Ordinal));
-        requests[0].SystemPrompt.Should().NotBeNull();
-        requests[0].SystemPrompt!.Length.Should().BeLessThan(16_000);
+        session.ConversationTurns[0].UserInput.Should().Be("Compacted previous conversation");
+        session.CreateSectionSnapshot(DateTimeOffset.UtcNow).Turns[0].AssistantResponse
+            .Should().Be("Done.");
+        finalRequest.SystemPrompt.Should().NotBeNull();
+        finalRequest.SystemPrompt!.Length.Should().BeLessThan(16_000);
     }
 
     [Fact]
@@ -788,21 +793,16 @@ public sealed class AgentConversationPipelineTests
             "Current task.",
             session);
 
-        requests.Should().ContainSingle();
-        requests[0].Messages.Should().Contain(message =>
-            string.Equals(message.Content, session.ConversationTurns[2].UserInput, StringComparison.Ordinal));
-        requests[0].Messages.Should().Contain(message =>
-            string.Equals(message.Content, session.ConversationTurns[2].AssistantResponse, StringComparison.Ordinal));
-        requests[0].Messages.Should().Contain(message =>
-            string.Equals(message.Role, "assistant", StringComparison.Ordinal) &&
-            string.Equals(message.Content, session.ConversationTurns[1].AssistantResponse, StringComparison.Ordinal));
-        requests[0].Messages.Should().Contain(message =>
-            string.Equals(message.Role, "user", StringComparison.Ordinal) &&
-            message.Content != null &&
-            message.Content.StartsWith("...", StringComparison.Ordinal) &&
-            message.Content.Contains("TAIL-KEEP-USER-2", StringComparison.Ordinal));
-        requests[0].Messages.Should().NotContain(message =>
-            string.Equals(message.Content, session.ConversationTurns[1].UserInput, StringComparison.Ordinal));
+        requests.Should().HaveCountGreaterThan(1);
+        requests.Where(request => request.AvailableTools.Count == 0)
+            .Select(request => request.Messages[0].Content)
+            .Should().Contain(content => content != null &&
+                content.Contains("TAIL-KEEP-USER-2", StringComparison.Ordinal));
+        requests[^1].Messages.Should().Contain(message =>
+            message.Content == "Compacted previous conversation");
+        requests[^1].Messages.Should().Contain(message =>
+            message.Role == "assistant" && message.Content == "Done.");
+        session.ConversationTurns[0].AssistantResponse.Should().Be("Done.");
     }
 
     [Fact]

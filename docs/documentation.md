@@ -193,6 +193,8 @@ Open a local folder (Ctrl+O) to make it the active workspace. StemCode remembers
 
 A session (also called a section) is a saved conversation tied to a workspace. It keeps history, model, profile, thinking mode, plan state, and session state. The sidebar lists the sessions for the active workspace, most recent first, with a filter box. Ctrl+N starts a new session; the trash icon or the right-click menu deletes one.
 
+When a request would exceed the model's context budget, StemCode asks the active model to summarize older turns before sending the task. It saves that summary in the session and includes it in later requests, including after a resume. Recent turns and the current task remain available as space permits. Summarization uses an additional provider request and may add cost and latency.
+
 Session actions are in the `...` menu at the top of the conversation: fork from a message, rewind, clone, session tree, resume another session, compact context, session info, export (JSON, HTML, trajectory HTML), and share as a secret gist. When you hover over one of your own messages, two buttons appear: **Rewind** rolls code and conversation back to before that message and puts its text back in the composer, and **Fork** starts a new session branching from it.
 
 ### Conversation
