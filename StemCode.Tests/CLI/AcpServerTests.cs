@@ -519,7 +519,7 @@ public sealed class AcpServerTests
         }
 
         argsWithoutSkip.Should().NotBeNull();
-        argsWithoutSkip!.Should().Equal("--profile", "review");
+        argsWithoutSkip!.Should().Equal("--profile", "review", "--surface", BackendRuntimeOptions.AcpSurface);
 
         string[]? argsWithSkip = null;
         using (StringReader reader = new(input))
@@ -544,11 +544,13 @@ public sealed class AcpServerTests
         }
 
         argsWithSkip.Should().NotBeNull();
-        argsWithSkip!.Should().Equal("--profile", "review", "--no-update-check");
+        argsWithSkip!.Should().Equal("--profile", "review", "--surface", BackendRuntimeOptions.AcpSurface, "--no-update-check");
     }
 
-    [Fact]
-    public async Task RunAsync_Should_RunUpdateCheckForFirstSessionOnly()
+    [Theory]
+    [InlineData(null, "acp")]
+    [InlineData("vscode", "vscode")]
+    public async Task RunAsync_Should_RunUpdateCheckForFirstSessionOnly(string? configuredSurface, string expectedSurface)
     {
         string cwd = Path.GetTempPath();
         string newSession(int id) =>
@@ -568,7 +570,9 @@ public sealed class AcpServerTests
             reader,
             output,
             error,
-            backendArgs: ["--profile", "review"],
+            backendArgs: configuredSurface is null
+                ? ["--profile", "review"]
+                : ["--profile", "review", "--surface", configuredSurface],
             providerAuthKey: null,
             replayLoadedSessionHistory: true,
             autoApproveAllTools: false,
@@ -581,8 +585,8 @@ public sealed class AcpServerTests
         await sut.RunAsync(CancellationToken.None);
 
         capturedArgs.Should().HaveCount(2);
-        capturedArgs[0].Should().Equal("--profile", "review");
-        capturedArgs[1].Should().Equal("--profile", "review", "--no-update-check");
+        capturedArgs[0].Should().Equal("--profile", "review", "--surface", expectedSurface);
+        capturedArgs[1].Should().Equal("--profile", "review", "--surface", expectedSurface, "--no-update-check");
     }
 
     [Fact]

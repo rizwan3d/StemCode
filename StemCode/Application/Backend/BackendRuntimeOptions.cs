@@ -15,10 +15,13 @@ public sealed class BackendRuntimeOptions
     }
 
     public const string CliSurface = "cli";
+    public const string AcpSurface = "acp";
     public const string DesktopSurface = "desktop";
     public const string JetBrainsSurface = "jetbrains";
+    public const string SdkSurface = "sdk";
     public const string VisualStudioSurface = "visual_studio";
     public const string VsCodeSurface = "vscode";
+    public const string WebSurface = "web";
 
     public bool AutoApproveAllTools { get; }
 
@@ -39,10 +42,13 @@ public sealed class BackendRuntimeOptions
         return normalized switch
         {
             CliSurface => CliSurface,
+            AcpSurface => AcpSurface,
             DesktopSurface => DesktopSurface,
             JetBrainsSurface => JetBrainsSurface,
+            SdkSurface => SdkSurface,
             VisualStudioSurface => VisualStudioSurface,
             VsCodeSurface => VsCodeSurface,
+            WebSurface => WebSurface,
             _ => CliSurface
         };
     }

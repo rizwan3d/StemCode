@@ -46,6 +46,7 @@ public sealed class StemCodeClientBuilder
     private bool _openTelemetryTracingEnabled;
     private bool _useInMemoryStorage;
     private bool _disableEventLogging;
+    private string _appSurface = BackendRuntimeOptions.SdkSurface;
     private IAgentInteractionHandler? _interactionHandler;
 
     // --- Providers -------------------------------------------------------
@@ -421,6 +422,14 @@ public sealed class StemCodeClientBuilder
         return this;
     }
 
+    /// <summary>Identifies the embedding app in anonymous product telemetry.</summary>
+    public StemCodeClientBuilder WithAppSurface(string appSurface)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(appSurface);
+        _appSurface = BackendRuntimeOptions.NormalizeAppSurface(appSurface);
+        return this;
+    }
+
     // --- Build -----------------------------------------------------------
 
     /// <summary>Validates the configuration and creates a ready-to-initialize client.</summary>
@@ -587,6 +596,8 @@ public sealed class StemCodeClientBuilder
     private string[] BuildArgs()
     {
         List<string> args = ["--no-update-check"];
+        args.Add("--surface");
+        args.Add(_appSurface);
 
         if (_profileName is not null)
         {

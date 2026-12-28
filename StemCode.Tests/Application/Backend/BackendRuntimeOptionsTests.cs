@@ -31,10 +31,13 @@ public sealed class BackendRuntimeOptionsTests
 
     [Theory]
     [InlineData("cli", "cli")]
+    [InlineData("acp", "acp")]
     [InlineData("desktop", "desktop")]
     [InlineData("jetbrains", "jetbrains")]
+    [InlineData("sdk", "sdk")]
     [InlineData("visual_studio", "visual_studio")]
     [InlineData("vscode", "vscode")]
+    [InlineData("web", "web")]
     [InlineData("CLI", "cli")]
     [InlineData("VSCode", "vscode")]
     [InlineData(null, "cli")]

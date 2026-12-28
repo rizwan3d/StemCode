@@ -19,6 +19,17 @@ namespace StemCode.Tests.Sdk;
 public sealed class StemCodeClientBuilderTests
 {
     [Fact]
+    public void Build_Should_UseSdkSurface_UnlessEmbeddingAppOverridesIt()
+    {
+        InvokeBuildArgs(StemCodeClient.CreateBuilder().UseOllama())
+            .Should().ContainInOrder("--surface", BackendRuntimeOptions.SdkSurface);
+
+        InvokeBuildArgs(StemCodeClient.CreateBuilder().UseOllama()
+                .WithAppSurface(BackendRuntimeOptions.WebSurface))
+            .Should().ContainInOrder("--surface", BackendRuntimeOptions.WebSurface);
+    }
+
+    [Fact]
     public void Build_Should_Throw_When_NoProviderConfigured()
     {
         StemCodeClientBuilder builder = StemCodeClient.CreateBuilder();

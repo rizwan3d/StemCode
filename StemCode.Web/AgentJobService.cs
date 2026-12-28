@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Threading.Channels;
+using StemCode.Application.Backend;
 using StemCode.Application.Models;
 using StemCode.Sdk;
 
@@ -522,6 +523,7 @@ public sealed class AgentJobService : BackgroundService
     {
         WebInteractionHandler interactions = new(id, _store, () => Notify(id), () => lane.Slot, _logger, settings);
         StemCodeClientBuilder builder = StemCodeClient.CreateBuilder()
+            .WithAppSurface(BackendRuntimeOptions.WebSurface)
             .UseProvider(WebProviders.CreateProfile(settings), apiKey, settings.Model)
             .WithWorkspace(workspace)
             .WithProfile(settings.Profile)

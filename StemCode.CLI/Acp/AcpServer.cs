@@ -1694,6 +1694,12 @@ internal sealed class AcpServer : IAsyncDisposable
             args.Add(sectionId.Trim());
         }
 
+        if (BackendRuntimeArguments.Parse(args).AppSurface is null)
+        {
+            args.Add("--surface");
+            args.Add(BackendRuntimeOptions.AcpSurface);
+        }
+
         if (skipUpdateCheck || _updateCheckDone)
         {
             args.Add("--no-update-check");
