@@ -115,6 +115,23 @@ public sealed class JsonAgentConfigurationStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsync_ThenLoadAsync_Should_RoundTripTrustedRouterConfiguration()
+    {
+        StubUserDataPathProvider pathProvider = new(_tempRoot);
+        JsonAgentConfigurationStore sut = new(pathProvider);
+        AgentConfiguration configuration = new(
+            new AgentProviderProfile(ProviderKind.TrustedRouter, null),
+            "openai/gpt-6.2-sol",
+            ReasoningEffort: null,
+            ThinkingMode: "on");
+
+        await sut.SaveAsync(configuration, CancellationToken.None);
+        AgentConfiguration? loadedConfiguration = await sut.LoadAsync(CancellationToken.None);
+
+        loadedConfiguration.Should().Be(configuration);
+    }
+
+    [Fact]
     public async Task SaveAsync_ThenLoadAsync_Should_RoundTripKiloCodeConfiguration()
     {
         StubUserDataPathProvider pathProvider = new(_tempRoot);
@@ -407,6 +424,22 @@ public sealed class JsonAgentConfigurationStoreTests : IDisposable
             PreferredModelId: null,
             ReasoningEffort: null,
             ActiveProviderName: "GitHub Copilot"));
+    }
+
+    [Fact]
+    public async Task LoadAsync_Should_CreateTrustedRouterEnvironmentConfiguration_When_ProviderIsSet()
+    {
+        using EnvironmentVariableScope provider = new("STEMCODE_PROVIDER", "trustedrouter");
+        StubUserDataPathProvider pathProvider = new(_tempRoot);
+        JsonAgentConfigurationStore sut = new(pathProvider);
+
+        AgentConfiguration? loadedConfiguration = await sut.LoadAsync(CancellationToken.None);
+
+        loadedConfiguration.Should().Be(new AgentConfiguration(
+            new AgentProviderProfile(ProviderKind.TrustedRouter, null),
+            PreferredModelId: null,
+            ReasoningEffort: null,
+            ActiveProviderName: "TrustedRouter"));
     }
 
     [Fact]

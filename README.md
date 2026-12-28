@@ -334,6 +334,7 @@ StemCode supports:
 - Claude Code CLI with a Claude Pro/Max/Team/Enterprise subscription
 - GitHub Copilot sign-in
 - OpenRouter
+- TrustedRouter
 - OpenCode Zen
 - Kilo Code
 - Cerebras

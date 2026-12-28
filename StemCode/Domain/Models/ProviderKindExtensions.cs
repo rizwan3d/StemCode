@@ -7,6 +7,7 @@ public static class ProviderKindExtensions
     private const string AnthropicBaseUrl = "https://api.anthropic.com/v1";
     private const string OpenAiChatGptAccountBaseUrl = "https://chatgpt.com/backend-api/" + "co" + "dex";
     private const string OpenRouterBaseUrl = "https://openrouter.ai/api/v1";
+    private const string TrustedRouterBaseUrl = "https://api.trustedrouter.com/v1";
     private const string GitHubCopilotBaseUrl = "https://api.individual.githubcopilot.com";
     private const string KiloCodeBaseUrl = "https://api.kilo.ai/api/gateway";
     private const string OllamaBaseUrl = "http://127.0.0.1:11434/v1";
@@ -29,6 +30,7 @@ public static class ProviderKindExtensions
             ProviderKind.AnthropicClaudeAccount => "Anthropic Claude Pro/Max",
             ProviderKind.GitHubCopilot => "GitHub Copilot",
             ProviderKind.OpenRouter => "OpenRouter",
+            ProviderKind.TrustedRouter => "TrustedRouter",
             ProviderKind.KiloCode => "Kilo Code",
             ProviderKind.Ollama => "Ollama",
             ProviderKind.LmStudio => "LM Studio",
@@ -53,6 +55,7 @@ public static class ProviderKindExtensions
             ProviderKind.AnthropicClaudeAccount => AnthropicBaseUrl,
             ProviderKind.GitHubCopilot => GitHubCopilotBaseUrl,
             ProviderKind.OpenRouter => OpenRouterBaseUrl,
+            ProviderKind.TrustedRouter => TrustedRouterBaseUrl,
             ProviderKind.KiloCode => KiloCodeBaseUrl,
             ProviderKind.Ollama => OllamaBaseUrl,
             ProviderKind.LmStudio => LmStudioBaseUrl,

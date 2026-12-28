@@ -20,6 +20,8 @@ internal sealed class OpenAiCompatibleModelProviderClient : IModelProviderClient
     private const string OpenRouterApplicationUrl = "https://github.com/rizwan3d/StemCode";
     private const string KiloCodeEditorName = "StemCode";
     private const string KiloCodeUserAgent = "stemcode-kilo-provider";
+    // The unfiltered TrustedRouter list also holds image, audio and embedding models.
+    private const string TrustedRouterModelsPath = "models?output_modalities=text&view=compact";
     private static readonly IReadOnlyDictionary<string, int> ContextWindowFallbacks =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
@@ -190,7 +192,10 @@ internal sealed class OpenAiCompatibleModelProviderClient : IModelProviderClient
 
         while (true)
         {
-            using HttpRequestMessage request = new(HttpMethod.Get, new Uri(baseUri, "models"));
+            string modelsPath = providerProfile.ProviderKind == ProviderKind.TrustedRouter
+                ? TrustedRouterModelsPath
+                : "models";
+            using HttpRequestMessage request = new(HttpMethod.Get, new Uri(baseUri, modelsPath));
             ApplyAuthenticationHeaders(
                 request,
                 providerProfile.ProviderKind,
@@ -556,7 +561,7 @@ internal sealed class OpenAiCompatibleModelProviderClient : IModelProviderClient
             ProviderRequestProjectHeaderProvider.GetConfiguredTitle() ??
             ProviderRequestProjectHeaderProvider.DefaultRequestTitle;
 
-        if (providerKind == ProviderKind.OpenRouter)
+        if (providerKind is ProviderKind.OpenRouter or ProviderKind.TrustedRouter)
         {
             request.Headers.TryAddWithoutValidation("HTTP-Referer", OpenRouterApplicationUrl);
             request.Headers.TryAddWithoutValidation("X-Title", requestTitle);

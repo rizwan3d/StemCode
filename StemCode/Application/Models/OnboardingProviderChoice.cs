@@ -18,5 +18,6 @@ public enum OnboardingProviderChoice
     OpenCodeZen = 13,
     LmStudio = 14,
     DeepSeek = 15,
-    StemCodeSubscription = 16
+    StemCodeSubscription = 16,
+    TrustedRouter = 17
 }

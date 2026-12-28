@@ -73,6 +73,10 @@ internal sealed class FirstRunOnboardingService : IFirstRunOnboardingService
             OnboardingProviderChoice.OpenRouter,
             "Use OpenRouter with only an OpenRouter API key."),
         new(
+            "TrustedRouter",
+            OnboardingProviderChoice.TrustedRouter,
+            "Use TrustedRouter with only a TrustedRouter API key."),
+        new(
             "Kilo Code",
             OnboardingProviderChoice.KiloCode,
             "Use Kilo's OpenRouter-compatible gateway with only a Kilo API key."),
@@ -266,6 +270,7 @@ internal sealed class FirstRunOnboardingService : IFirstRunOnboardingService
                     OnboardingProviderChoice.AnthropicClaudeAccount => _profileFactory.CreateAnthropicClaudeAccount(),
                     OnboardingProviderChoice.GitHubCopilot => _profileFactory.CreateGitHubCopilot(),
                     OnboardingProviderChoice.OpenRouter => _profileFactory.CreateOpenRouter(),
+                    OnboardingProviderChoice.TrustedRouter => _profileFactory.CreateTrustedRouter(),
                     OnboardingProviderChoice.KiloCode => _profileFactory.CreateKiloCode(),
                     OnboardingProviderChoice.Cerebras => _profileFactory.CreateCerebras(),
                     OnboardingProviderChoice.Groq => _profileFactory.CreateGroq(),

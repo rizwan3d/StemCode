@@ -479,6 +479,7 @@ internal sealed class JsonAgentConfigurationStore : IAgentConfigurationStore
                 "claudepro" or "claudemax" or "claudepromax" => ProviderKind.AnthropicClaudeAccount,
             "githubcopilot" or "copilot" => ProviderKind.GitHubCopilot,
             "openrouter" => ProviderKind.OpenRouter,
+            "trustedrouter" => ProviderKind.TrustedRouter,
             "kilocode" or "kilo" or "kiloai" => ProviderKind.KiloCode,
             "cerebras" => ProviderKind.Cerebras,
             "groq" => ProviderKind.Groq,
@@ -489,7 +490,7 @@ internal sealed class JsonAgentConfigurationStore : IAgentConfigurationStore
             "ollamacloud" => ProviderKind.OllamaCloud,
             "openaichatgptaccount" or "chatgpt" => ProviderKind.OpenAiChatGptAccount,
             _ => throw new InvalidOperationException(
-                $"Unsupported {ProviderEnvironmentVariableName} value '{providerName}'. Supported values: openai, openai-compatible, google-ai-studio, anthropic, anthropic-claude-account, github-copilot, openrouter, kilo-code, cerebras, groq, opencode-zen, deepseek, ollama, lm-studio, ollama-cloud.")
+                $"Unsupported {ProviderEnvironmentVariableName} value '{providerName}'. Supported values: openai, openai-compatible, google-ai-studio, anthropic, anthropic-claude-account, github-copilot, openrouter, trustedrouter, kilo-code, cerebras, groq, opencode-zen, deepseek, ollama, lm-studio, ollama-cloud.")
         };
     }
 
@@ -540,6 +541,7 @@ internal sealed class JsonAgentConfigurationStore : IAgentConfigurationStore
                     ProviderKind.GitHubCopilot,
                     BaseUrl: null),
                 ProviderKind.OpenRouter => new AgentProviderProfile(ProviderKind.OpenRouter, BaseUrl: null),
+                ProviderKind.TrustedRouter => new AgentProviderProfile(ProviderKind.TrustedRouter, BaseUrl: null),
                 ProviderKind.KiloCode => new AgentProviderProfile(ProviderKind.KiloCode, BaseUrl: null),
                 ProviderKind.Cerebras => new AgentProviderProfile(ProviderKind.Cerebras, BaseUrl: null),
                 ProviderKind.Groq => new AgentProviderProfile(ProviderKind.Groq, BaseUrl: null),

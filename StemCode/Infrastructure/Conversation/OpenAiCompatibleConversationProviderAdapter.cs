@@ -168,7 +168,7 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
         string requestTitle =
             ProviderRequestProjectHeaderProvider.GetConfiguredTitle() ??
             ProviderRequestProjectHeaderProvider.DefaultRequestTitle;
-        if (providerKind == ProviderKind.OpenRouter)
+        if (providerKind is ProviderKind.OpenRouter or ProviderKind.TrustedRouter)
         {
             httpRequest.Headers.TryAddWithoutValidation("HTTP-Referer", OpenRouterApplicationUrl);
             httpRequest.Headers.TryAddWithoutValidation("X-Title", requestTitle);

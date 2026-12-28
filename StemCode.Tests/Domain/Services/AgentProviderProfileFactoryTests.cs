@@ -49,6 +49,14 @@ public sealed class AgentProviderProfileFactoryTests
     }
 
     [Fact]
+    public void CreateTrustedRouter_Should_ReturnTrustedRouterProfile_When_Called()
+    {
+        AgentProviderProfile profile = _sut.CreateTrustedRouter();
+
+        profile.Should().Be(new AgentProviderProfile(ProviderKind.TrustedRouter, null));
+    }
+
+    [Fact]
     public void CreateKiloCode_Should_ReturnKiloCodeProfile_When_Called()
     {
         AgentProviderProfile profile = _sut.CreateKiloCode();
