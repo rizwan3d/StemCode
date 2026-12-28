@@ -68,6 +68,7 @@ internal sealed record BackendRuntimeArguments(
         private readonly List<string> _appendedSystemPrompts = [];
         private string? _appSurface;
         private string? _modelId;
+        private StructuredOutputSchema? _outputSchema;
 
         public Builder(bool includePassthroughArgs = false)
         {
@@ -108,7 +109,8 @@ internal sealed record BackendRuntimeArguments(
                         ? null
                         : string.Join(Environment.NewLine + Environment.NewLine, _appendedSystemPrompts),
                     _allowedTools,
-                    _disallowedTools)
+                    _disallowedTools,
+                    _outputSchema)
             };
         }
 
@@ -201,6 +203,26 @@ internal sealed record BackendRuntimeArguments(
                 }
 
                 _appendedSystemPrompts.Add(File.ReadAllText(path));
+                return true;
+            }
+
+            if (TryReadOptionValue(args, ref index, "--output-schema", out string? outputSchemaFile))
+            {
+                string path = Path.GetFullPath(outputSchemaFile!);
+                if (!File.Exists(path))
+                {
+                    throw new ArgumentException($"--output-schema: '{outputSchemaFile}' does not exist.");
+                }
+
+                try
+                {
+                    _outputSchema = StructuredOutputSchema.Parse(File.ReadAllText(path));
+                }
+                catch (ArgumentException exception)
+                {
+                    throw new ArgumentException($"--output-schema: '{outputSchemaFile}': {exception.Message}", exception);
+                }
+
                 return true;
             }
 

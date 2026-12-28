@@ -361,4 +361,79 @@ public sealed class CliInvocationTests
         act.Should().Throw<ArgumentException>()
             .WithMessage("--no-old-reader requires --session or --section in interactive mode.");
     }
+
+    [Theory]
+    [InlineData("-o")]
+    [InlineData("--output-last-message")]
+    public void Parse_Should_ReadOutputLastMessagePath(string option)
+    {
+        CliInvocation invocation = CliInvocation.Parse(
+            [option, "out/last.txt", "Hello"],
+            stdinRedirected: false,
+            () => throw new InvalidOperationException());
+
+        invocation.Mode.Should().Be(CliMode.SingleTurn);
+        invocation.Prompt.Should().Be("Hello");
+        invocation.OutputLastMessagePath.Should().Be(Path.GetFullPath("out/last.txt"));
+    }
+
+    [Fact]
+    public void Parse_Should_RejectOutputLastMessageWithoutOneShotPrompt()
+    {
+        Action act = () => CliInvocation.Parse(
+            ["--output-last-message", "last.txt"],
+            stdinRedirected: false,
+            () => throw new InvalidOperationException());
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("--output-last-message requires a one-shot prompt.");
+    }
+
+    [Fact]
+    public void Parse_Should_KeepOutputSchemaForOneShotPrompt()
+    {
+        string schemaPath = WriteTempSchema();
+        try
+        {
+            CliInvocation invocation = CliInvocation.Parse(
+                ["--output-schema", schemaPath, "--json", "Hello"],
+                stdinRedirected: false,
+                () => throw new InvalidOperationException());
+
+            invocation.Mode.Should().Be(CliMode.SingleTurn);
+            invocation.JsonOutput.Should().BeTrue();
+            invocation.RuntimeArguments.Overrides.OutputSchema.Should().NotBeNull();
+        }
+        finally
+        {
+            File.Delete(schemaPath);
+        }
+    }
+
+    [Fact]
+    public void Parse_Should_RejectOutputSchemaWithAcpMode()
+    {
+        string schemaPath = WriteTempSchema();
+        try
+        {
+            Action act = () => CliInvocation.Parse(
+                ["--acp", "--output-schema", schemaPath],
+                stdinRedirected: false,
+                () => throw new InvalidOperationException());
+
+            act.Should().Throw<ArgumentException>()
+                .WithMessage("--output-schema requires a one-shot prompt.");
+        }
+        finally
+        {
+            File.Delete(schemaPath);
+        }
+    }
+
+    private static string WriteTempSchema()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"stemcode-schema-{Guid.NewGuid():N}.json");
+        File.WriteAllText(path, "{\"type\":\"object\"}");
+        return path;
+    }
 }

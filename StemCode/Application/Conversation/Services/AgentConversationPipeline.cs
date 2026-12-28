@@ -801,12 +801,23 @@ internal sealed class AgentConversationPipeline : IConversationPipeline
         // The active output style shapes how the main agent writes; a run-level
         // --append-system-prompt still has the final word.
         string? stylePrompt = TryGetOutputStylePrompt();
-        if (string.IsNullOrWhiteSpace(stylePrompt) && _headlessRunOverrides.AppendSystemPrompt is null)
+        // --output-schema goes after everything else so the required final-answer
+        // format is the last instruction the model reads.
+        string? outputSchemaPrompt = _headlessRunOverrides.OutputSchema?.CreateSystemPromptInstruction();
+        if (string.IsNullOrWhiteSpace(stylePrompt) &&
+            _headlessRunOverrides.AppendSystemPrompt is null &&
+            outputSchemaPrompt is null)
         {
             return systemPrompt;
         }
 
-        string?[] sections = [systemPrompt, stylePrompt, _headlessRunOverrides.AppendSystemPrompt];
+        string?[] sections =
+        [
+            systemPrompt,
+            stylePrompt,
+            _headlessRunOverrides.AppendSystemPrompt,
+            outputSchemaPrompt
+        ];
         string[] present = sections
             .Where(static section => !string.IsNullOrWhiteSpace(section))
             .Select(static section => section!.Trim())

@@ -33,9 +33,34 @@ internal static class CliJsonOutputWriter
         });
     }
 
+    public static string FormatSchemaValidationError(
+        IReadOnlyList<string> errors,
+        string response)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+
+        return WriteJson(writer =>
+        {
+            writer.WriteString("status", "error");
+            writer.WriteString("type", "error");
+            writer.WriteString("errorCode", "schema_validation_failed");
+            writer.WriteString("message", "The final response did not match --output-schema.");
+            writer.WritePropertyName("errors");
+            writer.WriteStartArray();
+            foreach (string error in errors)
+            {
+                writer.WriteStringValue(error);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteString("response", response ?? string.Empty);
+        });
+    }
+
     public static string FormatTurn(
         ConversationTurnResult result,
-        BackendSessionInfo sessionInfo)
+        BackendSessionInfo sessionInfo,
+        string? structuredOutputJson = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(sessionInfo);
@@ -46,6 +71,13 @@ internal static class CliJsonOutputWriter
             writer.WriteString("type", "turn");
             writer.WriteString("turnKind", result.Kind.ToString());
             writer.WriteString("response", result.ResponseText ?? string.Empty);
+            if (structuredOutputJson is not null)
+            {
+                writer.WritePropertyName("structuredOutput");
+                using JsonDocument structuredOutput = JsonDocument.Parse(structuredOutputJson);
+                structuredOutput.RootElement.WriteTo(writer);
+            }
+
             WriteSession(writer, sessionInfo);
 
             if (result.Metrics is not null)

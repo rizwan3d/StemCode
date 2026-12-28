@@ -15,7 +15,8 @@ internal static class SingleTurnRunner
         string prompt,
         bool jsonOutput,
         bool autoApproveAllTools,
-        bool streamJsonOutput = false)
+        bool streamJsonOutput = false,
+        string? outputLastMessagePath = null)
     {
         // stream-json ends with the same result/error object --json prints, so the
         // final-output paths below treat it as JSON output.
@@ -26,6 +27,11 @@ internal static class SingleTurnRunner
             WriteError(jsonOutput, "missing_prompt", "No prompt was provided.");
             return ExitCodeMapper.UsageError;
         }
+
+        TurnOutputOptions outputOptions = new(
+            jsonOutput,
+            runtimeArguments.Overrides.OutputSchema,
+            outputLastMessagePath);
 
         ConsoleBridge consoleBridge = new(providerAuthKey);
         StreamJsonBridge? streamBridge = streamJsonOutput
@@ -58,7 +64,7 @@ internal static class SingleTurnRunner
                     backend,
                     sessionInfo,
                     normalizedPrompt,
-                    jsonOutput,
+                    outputOptions,
                     uiBridge,
                     cancellation.Token);
             }
@@ -68,10 +74,13 @@ internal static class SingleTurnRunner
                 uiBridge,
                 cancellation.Token);
 
-            Console.WriteLine(jsonOutput
-                ? CliJsonOutputWriter.FormatTurn(result, sessionInfo)
-                : result.ResponseText);
-            return ExitCodeMapper.Success;
+            return await CompleteTurnAsync(
+                backend,
+                sessionInfo,
+                result,
+                outputOptions,
+                uiBridge,
+                cancellation.Token);
         }
         catch (PromptCancelledException exception)
         {
@@ -98,7 +107,7 @@ internal static class SingleTurnRunner
         IStemCodeBackend backend,
         BackendSessionInfo sessionInfo,
         string normalizedPrompt,
-        bool jsonOutput,
+        TurnOutputOptions outputOptions,
         IUiBridge uiBridge,
         CancellationToken cancellationToken)
     {
@@ -111,7 +120,7 @@ internal static class SingleTurnRunner
             if (customCommand is null)
             {
                 WriteError(
-                    jsonOutput,
+                    outputOptions.JsonOutput,
                     "custom_command_error",
                     customCommandError ?? "Custom command could not be expanded.");
                 return ExitCodeMapper.Error;
@@ -122,17 +131,36 @@ internal static class SingleTurnRunner
                 uiBridge,
                 cancellationToken);
 
-            Console.WriteLine(jsonOutput
-                ? CliJsonOutputWriter.FormatTurn(customResult, sessionInfo)
-                : customResult.ResponseText);
-            return ExitCodeMapper.Success;
+            return await CompleteTurnAsync(
+                backend,
+                sessionInfo,
+                customResult,
+                outputOptions,
+                uiBridge,
+                cancellationToken);
+        }
+
+        if (outputOptions.OutputSchema is not null)
+        {
+            // Built-in commands do not produce a model answer, so the schema can't be
+            // honored; failing is safer for CI than printing unvalidated output.
+            string commandName = normalizedPrompt.Split(' ', 2)[0];
+            WriteError(
+                outputOptions.JsonOutput,
+                "schema_not_applicable",
+                $"--output-schema applies to agent turns; '{commandName}' is a built-in command.");
+            return ExitCodeMapper.UsageError;
         }
 
         BackendCommandResult commandResult = await backend.RunCommandAsync(
             normalizedPrompt,
             cancellationToken);
 
-        if (jsonOutput)
+        WriteLastMessage(
+            outputOptions.OutputLastMessagePath,
+            commandResult.CommandResult.Message?.Trim() ?? string.Empty);
+
+        if (outputOptions.JsonOutput)
         {
             Console.WriteLine(CliJsonOutputWriter.FormatCommand(commandResult));
         }
@@ -144,6 +172,84 @@ internal static class SingleTurnRunner
         return commandResult.CommandResult.FeedbackKind == ReplFeedbackKind.Error
             ? ExitCodeMapper.Error
             : ExitCodeMapper.Success;
+    }
+
+    private static async Task<int> CompleteTurnAsync(
+        IStemCodeBackend backend,
+        BackendSessionInfo sessionInfo,
+        ConversationTurnResult result,
+        TurnOutputOptions outputOptions,
+        IUiBridge uiBridge,
+        CancellationToken cancellationToken)
+    {
+        StructuredOutputSchema? outputSchema = outputOptions.OutputSchema;
+        if (outputSchema is null)
+        {
+            WriteLastMessage(outputOptions.OutputLastMessagePath, result.ResponseText);
+            Console.WriteLine(outputOptions.JsonOutput
+                ? CliJsonOutputWriter.FormatTurn(result, sessionInfo)
+                : result.ResponseText);
+            return ExitCodeMapper.Success;
+        }
+
+        StructuredOutputValidationResult validation = outputSchema.Validate(result.ResponseText);
+        if (!validation.IsValid)
+        {
+            // One corrective turn with the concrete validation errors.
+            result = await backend.RunTurnAsync(
+                outputSchema.CreateCorrectionPrompt(validation.Errors),
+                uiBridge,
+                cancellationToken);
+            validation = outputSchema.Validate(result.ResponseText);
+        }
+
+        if (!validation.IsValid)
+        {
+            WriteLastMessage(outputOptions.OutputLastMessagePath, result.ResponseText);
+            WriteSchemaValidationError(outputOptions.JsonOutput, validation.Errors, result.ResponseText);
+            return ExitCodeMapper.SchemaValidationFailed;
+        }
+
+        string structuredOutput = validation.NormalizedJson!;
+        WriteLastMessage(outputOptions.OutputLastMessagePath, structuredOutput);
+        Console.WriteLine(outputOptions.JsonOutput
+            ? CliJsonOutputWriter.FormatTurn(result, sessionInfo, structuredOutput)
+            : structuredOutput);
+        return ExitCodeMapper.Success;
+    }
+
+    private static void WriteLastMessage(string? path, string message)
+    {
+        if (path is null)
+        {
+            return;
+        }
+
+        string? directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        File.WriteAllText(path, message);
+    }
+
+    private static void WriteSchemaValidationError(
+        bool jsonOutput,
+        IReadOnlyList<string> errors,
+        string responseText)
+    {
+        if (jsonOutput)
+        {
+            Console.WriteLine(CliJsonOutputWriter.FormatSchemaValidationError(errors, responseText));
+            return;
+        }
+
+        Console.Error.WriteLine("StemCode error: the final response did not match --output-schema:");
+        foreach (string error in errors)
+        {
+            Console.Error.WriteLine($"  - {error}");
+        }
     }
 
     private static void WriteError(
@@ -182,4 +288,9 @@ internal static class SingleTurnRunner
 
         writer.WriteLine(prefix + result.Message.Trim());
     }
+
+    private sealed record TurnOutputOptions(
+        bool JsonOutput,
+        StructuredOutputSchema? OutputSchema,
+        string? OutputLastMessagePath);
 }

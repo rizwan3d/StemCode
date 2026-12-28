@@ -2,7 +2,8 @@ namespace StemCode.Application.Models;
 
 /// <summary>
 /// Run-scoped overrides from headless/CI command-line flags (<c>--model</c>,
-/// <c>--allowedTools</c>, <c>--disallowedTools</c>, <c>--append-system-prompt</c>).
+/// <c>--allowedTools</c>, <c>--disallowedTools</c>, <c>--append-system-prompt</c>,
+/// <c>--output-schema</c>).
 /// They apply to every session the process runs, including ones started with
 /// <c>/new</c>, and are never written to configuration.
 /// </summary>
@@ -14,7 +15,8 @@ public sealed class HeadlessRunOverrides
         string? modelId,
         string? appendSystemPrompt,
         IReadOnlyList<ToolRuleSpec> allowedTools,
-        IReadOnlyList<ToolRuleSpec> disallowedTools)
+        IReadOnlyList<ToolRuleSpec> disallowedTools,
+        StructuredOutputSchema? outputSchema = null)
     {
         ArgumentNullException.ThrowIfNull(allowedTools);
         ArgumentNullException.ThrowIfNull(disallowedTools);
@@ -23,6 +25,7 @@ public sealed class HeadlessRunOverrides
         AppendSystemPrompt = string.IsNullOrWhiteSpace(appendSystemPrompt) ? null : appendSystemPrompt.Trim();
         AllowedTools = allowedTools.ToArray();
         DisallowedTools = disallowedTools.ToArray();
+        OutputSchema = outputSchema;
 
         // A disallowed tool with no target pattern is removed from the model's tool
         // list entirely; one with a pattern stays visible but its matching calls are denied.
@@ -43,11 +46,18 @@ public sealed class HeadlessRunOverrides
 
     public IReadOnlySet<string> HiddenToolNames { get; }
 
+    /// <summary>
+    /// JSON Schema the main agent's final answer must match (<c>--output-schema</c>),
+    /// or null when the final answer is free-form.
+    /// </summary>
+    public StructuredOutputSchema? OutputSchema { get; }
+
     public bool IsEmpty =>
         ModelId is null &&
         AppendSystemPrompt is null &&
         AllowedTools.Count == 0 &&
-        DisallowedTools.Count == 0;
+        DisallowedTools.Count == 0 &&
+        OutputSchema is null;
 
     /// <summary>
     /// Permission rules for the allow/deny lists. Deny rules come last so they win

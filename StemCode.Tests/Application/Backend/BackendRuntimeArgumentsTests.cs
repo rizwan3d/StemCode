@@ -140,4 +140,58 @@ public sealed class BackendRuntimeArgumentsTests
         act.Should().Throw<ArgumentException>()
             .WithMessage("Invalid value for --sandbox-mode. Expected one of: read-only, workspace-write, danger-full-access.");
     }
+
+    [Fact]
+    public void Parse_Should_LoadOutputSchemaFile()
+    {
+        string path = WriteTempFile("{ \"type\": \"object\", \"required\": [\"ok\"] }");
+        try
+        {
+            BackendRuntimeArguments arguments = BackendRuntimeArguments.Parse(["--output-schema", path]);
+
+            arguments.RawArgs.Should().BeEmpty();
+            arguments.Overrides.OutputSchema.Should().NotBeNull();
+            arguments.Overrides.OutputSchema!.SchemaJson.Should().Be("{\"type\":\"object\",\"required\":[\"ok\"]}");
+            arguments.Overrides.IsEmpty.Should().BeFalse();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Parse_Should_RejectMissingOutputSchemaFile()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"stemcode-missing-{Guid.NewGuid():N}.json");
+
+        Action act = () => BackendRuntimeArguments.Parse(["--output-schema", path]);
+
+        act.Should().Throw<ArgumentException>().WithMessage("--output-schema:*does not exist.");
+    }
+
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("[1, 2]")]
+    public void Parse_Should_RejectInvalidOutputSchema(string content)
+    {
+        string path = WriteTempFile(content);
+        try
+        {
+            Action act = () => BackendRuntimeArguments.Parse([$"--output-schema={path}"]);
+
+            act.Should().Throw<ArgumentException>().WithMessage("--output-schema:*");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static string WriteTempFile(string content)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"stemcode-schema-{Guid.NewGuid():N}.json");
+        File.WriteAllText(path, content);
+        return path;
+    }
 }

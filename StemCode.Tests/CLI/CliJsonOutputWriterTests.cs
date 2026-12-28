@@ -60,6 +60,41 @@ public sealed class CliJsonOutputWriterTests
         document.RootElement.GetProperty("message").GetString().Should().Be("Cancelled.");
     }
 
+    [Fact]
+    public void FormatTurn_Should_IncludeStructuredOutput_WhenProvided()
+    {
+        ConversationTurnResult result = new("{\"answer\":42}");
+
+        using JsonDocument document = JsonDocument.Parse(
+            CliJsonOutputWriter.FormatTurn(result, CreateSessionInfo(), "{\"answer\":42}"));
+
+        document.RootElement.GetProperty("structuredOutput").GetProperty("answer").GetInt32().Should().Be(42);
+    }
+
+    [Fact]
+    public void FormatTurn_Should_OmitStructuredOutput_ByDefault()
+    {
+        ConversationTurnResult result = new("hello");
+
+        using JsonDocument document = JsonDocument.Parse(CliJsonOutputWriter.FormatTurn(result, CreateSessionInfo()));
+
+        document.RootElement.TryGetProperty("structuredOutput", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void FormatSchemaValidationError_Should_ListErrorsAndResponse()
+    {
+        using JsonDocument document = JsonDocument.Parse(CliJsonOutputWriter.FormatSchemaValidationError(
+            ["$: missing required property 'a'."],
+            "nope"));
+        JsonElement root = document.RootElement;
+
+        root.GetProperty("status").GetString().Should().Be("error");
+        root.GetProperty("errorCode").GetString().Should().Be("schema_validation_failed");
+        root.GetProperty("errors")[0].GetString().Should().Be("$: missing required property 'a'.");
+        root.GetProperty("response").GetString().Should().Be("nope");
+    }
+
     private static BackendSessionInfo CreateSessionInfo()
     {
         return new BackendSessionInfo(

@@ -68,7 +68,8 @@ internal static class CliApplication
                 invocation.Prompt ?? string.Empty,
                 invocation.JsonOutput,
                 invocation.AutoApproveAllTools,
-                invocation.StreamJsonOutput),
+                invocation.StreamJsonOutput,
+                invocation.OutputLastMessagePath),
             CliMode.Acp => await AcpHost.RunAsync(
                 runtimeArguments.RawArgs,
                 invocation.ProviderAuthKey,
@@ -104,6 +105,12 @@ internal static class CliApplication
                                    Output for one-shot runs; stream-json writes one JSON event per line
                                    (init, assistant_delta, reasoning, tool_use, tool_result, plan, retry)
                                    and ends with the --json result object
+              --output-schema <file>
+                                   Require the one-shot final answer to be JSON matching this JSON Schema;
+                                   a mismatch gets one corrective retry, then exits with code 3.
+                                   --json/stream-json add the parsed value as structuredOutput
+              -o, --output-last-message <file>
+                                   Also write the final assistant message to this file
               -m, --model <id>     Use this model for this run (not saved as the default)
               --max-turns <n>      Stop after n sequential tool rounds in one turn
               --allowedTools <list>

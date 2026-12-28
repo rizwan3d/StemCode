@@ -35,6 +35,12 @@ internal sealed record CliInvocation(
     /// </summary>
     public bool StreamJsonOutput { get; init; }
 
+    /// <summary>
+    /// <c>--output-last-message</c> / <c>-o</c>: full path of a file that receives only
+    /// the final assistant message of a one-shot run.
+    /// </summary>
+    public string? OutputLastMessagePath { get; init; }
+
     public static CliInvocation Help { get; } = new(
         CliMode.Interactive,
         BackendRuntimeArguments.Empty,
@@ -70,6 +76,7 @@ internal sealed record CliInvocation(
         List<string> remainingArgs = [];
         string? worktreeName = null;
         bool streamJson = false;
+        string? outputLastMessagePath = null;
         for (int index = 0; index < args.Count; index++)
         {
             string arg = args[index];
@@ -97,6 +104,13 @@ internal sealed record CliInvocation(
                             "Invalid value for --output-format. Expected one of: text, json, stream-json.");
                 }
 
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref index, "--output-last-message", out string? lastMessagePath) ||
+                TryReadOptionValue(args, ref index, "-o", out lastMessagePath))
+            {
+                outputLastMessagePath = Path.GetFullPath(lastMessagePath!);
                 continue;
             }
 
@@ -140,6 +154,24 @@ internal sealed record CliInvocation(
             }
 
             invocation = invocation with { StreamJsonOutput = true };
+        }
+
+        if (invocation.Mode != CliMode.SingleTurn || invocation.ShowDoctor)
+        {
+            if (outputLastMessagePath is not null)
+            {
+                throw new ArgumentException("--output-last-message requires a one-shot prompt.");
+            }
+
+            if (invocation.RuntimeArguments.Overrides.OutputSchema is not null)
+            {
+                throw new ArgumentException("--output-schema requires a one-shot prompt.");
+            }
+        }
+
+        if (outputLastMessagePath is not null)
+        {
+            invocation = invocation with { OutputLastMessagePath = outputLastMessagePath };
         }
 
         return worktreeName is null

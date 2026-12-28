@@ -381,6 +381,15 @@ stemcode --model claude-sonnet-5-5 --max-turns 20 \
 
 `--output-format json` is the same as `--json`, and `--output-format text` is the default.
 
+For a structured final answer, put a JSON Schema in `schema.json` and run:
+
+```bash
+stemcode --output-schema schema.json --output-last-message result.json \
+  --prompt "Summarize the test failures"
+```
+
+The final answer is validated against the schema. StemCode asks the agent to correct one invalid answer; if it still fails, the command exits with code `3`. The file contains only the final assistant message, with no progress events or CLI metadata. With `--json` or `--output-format stream-json`, the final result also includes the parsed value in `structuredOutput`. The validator supports `type`, `enum`, `const`, object and array properties, size and numeric limits, `pattern`, `uniqueItems`, `allOf`, `anyOf`, `oneOf`, `not`, and local `$ref` pointers. Unsupported assertion keywords cause a usage error when the schema loads.
+
 ### Resume a Session
 
 When you exit, StemCode prints a session resume command. You can also resume directly:
@@ -398,6 +407,8 @@ stemcode --session <session-guid>
 | `--stdin` | Read one-shot prompt text from standard input. |
 | `--json` | Write one-shot prompt or command output as a JSON object. |
 | `--output-format <text\|json\|stream-json>` | Output format for one-shot runs. `stream-json` writes one JSON event per line. See [Headless and CI Runs](#headless-and-ci-runs). |
+| `--output-schema <file>` | Validate the one-shot final answer against a JSON Schema; exit with code `3` if the corrected answer still fails. |
+| `-o, --output-last-message <file>` | Write only the final assistant message to a file. |
 | `-m, --model <id>` | Use this model for this run only. It is not saved as the default. |
 | `--max-turns <n>` | Fail the turn after `n` sequential tool rounds. |
 | `--allowedTools <list>` | Allow these tools or `tool(pattern)` entries without prompting. |
