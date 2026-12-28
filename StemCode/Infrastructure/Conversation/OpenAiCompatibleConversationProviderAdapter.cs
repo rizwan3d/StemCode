@@ -71,7 +71,7 @@ internal sealed class OpenAiCompatibleConversationProviderAdapter : IConversatio
     private async Task<ConversationProviderPayload> SendTransportAsync(
         ConversationProviderRequest request, bool useResponses, CancellationToken cancellationToken)
     {
-        bool streamChat = !useResponses && (request.ProviderProfile.ProviderKind is ProviderKind.OpenAi or ProviderKind.OpenAiCompatible);
+        bool streamChat = !useResponses;
         try
         {
             return await SendRequestAsync(request, useResponses, streamChat, cancellationToken);

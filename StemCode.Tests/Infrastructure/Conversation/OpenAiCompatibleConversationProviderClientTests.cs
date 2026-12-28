@@ -21,6 +21,42 @@ namespace StemCode.Tests.Infrastructure.Conversation;
 public sealed class OpenAiCompatibleConversationProviderClientTests
 {
     [Theory]
+    [InlineData(ProviderKind.OpenAiCompatible)]
+    [InlineData(ProviderKind.Groq)]
+    [InlineData(ProviderKind.OpenRouter)]
+    public async Task SendAsync_Should_StreamChatCompletionChunks_ForCompatibleProviders(ProviderKind kind)
+    {
+        const string sse = """
+            data: {"choices":[{"index":0,"delta":{"content":"Hello "}}]}
+
+            data: {"choices":[{"index":0,"delta":{"content":"world"},"finish_reason":"stop"}]}
+
+            data: [DONE]
+
+            """;
+        SequenceHandler handler = new(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse, Encoding.UTF8, "text/event-stream")
+        });
+        using HttpClient client = new(handler);
+        List<string> chunks = [];
+
+        ConversationProviderPayload payload = await CreateSut(client).SendAsync(new ConversationProviderRequest(
+            new AgentProviderProfile(kind, "https://example.test/v1", OpenAiTransport.ChatCompletions),
+            "test-key", "model", [ConversationRequestMessage.User("Hello")], "Helpful.", [],
+            OnAssistantMessageChunkAsync: (chunk, _) => { chunks.Add(chunk); return Task.CompletedTask; }),
+            CancellationToken.None);
+
+        using JsonDocument requestBody = JsonDocument.Parse(handler.RequestBodies.Single()!);
+        requestBody.RootElement.GetProperty("stream").GetBoolean().Should().BeTrue();
+        chunks.Should().Equal("Hello ", "world");
+        payload.AssistantMessageWasStreamed.Should().BeTrue();
+        using JsonDocument responseBody = JsonDocument.Parse(payload.RawContent);
+        responseBody.RootElement.GetProperty("choices")[0].GetProperty("message")
+            .GetProperty("content").GetString().Should().Be("Hello world");
+    }
+
+    [Theory]
     [InlineData(HttpStatusCode.BadRequest, "unsupported_parameter")]
     [InlineData(HttpStatusCode.UnprocessableEntity, "streaming_not_supported")]
     public async Task SendAsync_Should_RetryWithoutStream_WhenStreamingIsRejected(HttpStatusCode status, string code)

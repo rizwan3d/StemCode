@@ -15,9 +15,9 @@ date and pass/fail for each item:
   not be treated as evidence of a particular model capability.
 - An invalid API key: preserve useful failure information without logging keys.
 - Chat Completions text and streaming text separately. Record whether the client
-  requested a stream and received incremental text. The OpenAI-compatible Chat
-  adapter currently requests a single JSON response. Report any direct endpoint
-  streaming check separately.
+  requested a stream and received incremental text. The adapter requests streaming
+  and accepts an ordinary JSON response if the provider returns one. Report any
+  direct endpoint streaming check separately.
 - Tool invocation and continuation. Check the tool name and arguments, then
   return a synthetic value using the original call ID. Verify that the next
   assistant message includes that value.
