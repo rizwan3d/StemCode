@@ -30,6 +30,11 @@ internal sealed class AgentProviderProfileFactory : IAgentProviderProfileFactory
         return new AgentProviderProfile(ProviderKind.OpenRouter, BaseUrl: null);
     }
 
+    public AgentProviderProfile CreateTrustedRouter()
+    {
+        return new AgentProviderProfile(ProviderKind.TrustedRouter, BaseUrl: null);
+    }
+
     public AgentProviderProfile CreateKiloCode()
     {
         return new AgentProviderProfile(ProviderKind.KiloCode, BaseUrl: null);

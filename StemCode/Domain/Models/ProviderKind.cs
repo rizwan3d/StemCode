@@ -17,5 +17,6 @@ public enum ProviderKind
     Groq = 14,
     OpenCodeZen = 15,
     LmStudio = 16,
-    DeepSeek = 17
+    DeepSeek = 17,
+    TrustedRouter = 18
 }

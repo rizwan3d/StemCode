@@ -395,6 +395,36 @@ public sealed class OpenAiCompatibleModelProviderClientTests
     }
 
     [Fact]
+    public async Task GetAvailableModelsAsync_Should_RequestTrustedRouterTextModelsWithAppHeaders_When_ProviderIsConfigured()
+    {
+        RecordingHandler handler = new("""
+            {
+              "data": [
+                {
+                  "id": "openai/gpt-6.2-sol",
+                  "context_length": 1050000,
+                  "top_provider": { "max_completion_tokens": null }
+                },
+                { "id": "example/bare", "context_length": null }
+              ]
+            }
+            """);
+        HttpClient httpClient = new(handler);
+        OpenAiCompatibleModelProviderClient sut = CreateSut(httpClient);
+
+        IReadOnlyList<AvailableModel> models = await sut.GetAvailableModelsAsync(
+            new AgentProviderProfile(ProviderKind.TrustedRouter, null),
+            "test-key",
+            CancellationToken.None);
+
+        handler.RequestUri.Should().Be(new Uri("https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact"));
+        handler.AuthorizationHeader.Should().Be("Bearer test-key");
+        handler.OpenRouterTitleHeader.Should().Be("StemCode");
+        models.Select(model => model.Id).Should().Equal("openai/gpt-6.2-sol", "example/bare");
+        models[0].ContextWindowTokens.Should().Be(1_050_000);
+    }
+
+    [Fact]
     public async Task GetAvailableModelsAsync_Should_RequestKiloCodeModelsEndpointWithKiloHeaders_When_ProviderIsConfigured()
     {
         RecordingHandler handler = new("""

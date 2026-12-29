@@ -622,6 +622,46 @@ public sealed class OpenAiCompatibleConversationProviderClientTests
     }
 
     [Fact]
+    public async Task SendAsync_Should_PostChatCompletionsToTrustedRouterWithReasoningEffort_When_ProviderIsSelected()
+    {
+        RecordingHandler handler = new("""
+            {
+              "id": "resp_trustedrouter",
+              "choices": [
+                {
+                  "message": {
+                    "content": "Hello from TrustedRouter."
+                  }
+                }
+              ]
+            }
+            """);
+        HttpClient httpClient = new(handler);
+        OpenAiCompatibleConversationProviderClient sut = CreateSut(httpClient);
+
+        ConversationProviderPayload payload = await sut.SendAsync(
+            new ConversationProviderRequest(
+                new AgentProviderProfile(ProviderKind.TrustedRouter, null),
+                "test-key",
+                "z-ai/glm-5.3",
+                [
+                    ConversationRequestMessage.User("Say hello.")
+                ],
+                "You are helpful.",
+                [],
+                ReasoningEffort: "high",
+                ThinkingMode: "on"),
+            CancellationToken.None);
+
+        handler.RequestUri.Should().Be(new Uri("https://api.trustedrouter.com/v1/chat/completions"));
+        handler.AuthorizationHeader.Should().Be("Bearer test-key");
+        handler.OpenRouterTitleHeader.Should().Be("StemCode");
+        handler.RequestBody.Should().Contain("\"reasoning_effort\":\"high\"");
+        handler.RequestBody.Should().NotContain("\"reasoning\":").And.NotContain("\"thinking\":");
+        payload.ProviderKind.Should().Be(ProviderKind.TrustedRouter);
+    }
+
+    [Fact]
     public async Task SendAsync_Should_PostChatCompletionsToKiloCodeEndpointWithKiloHeaders_When_ProviderIsSelected()
     {
         RecordingHandler handler = new("""

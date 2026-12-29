@@ -14,6 +14,8 @@ public interface IAgentProviderProfileFactory
 
     AgentProviderProfile CreateOpenRouter();
 
+    AgentProviderProfile CreateTrustedRouter();
+
     AgentProviderProfile CreateKiloCode();
 
     AgentProviderProfile CreateOllama();

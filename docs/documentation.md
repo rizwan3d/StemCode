@@ -171,6 +171,7 @@ When a newer StemCode release is available, startup can ask whether to update no
 | API key | Anthropic | API key | Uses the Anthropic OpenAI-compatible endpoint. |
 | API key | Google AI Studio | API key | Uses the OpenAI-compatible Gemini endpoint. |
 | API key | OpenRouter | API key | Uses the OpenRouter OpenAI-compatible endpoint. |
+| API key | TrustedRouter | API key | Uses the TrustedRouter OpenAI-compatible endpoint at `https://api.trustedrouter.com/v1`. Keys: [trustedrouter.com/console/api-keys](https://trustedrouter.com/console/api-keys?utm_source=stemcode). |
 | API key | OpenCode Zen | API key | Uses the OpenCode Zen OpenAI-compatible endpoint at `https://opencode.ai/zen/v1`. |
 | API key | Kilo Code | API key | Uses Kilo's OpenRouter-compatible gateway. |
 | API key | Cerebras | API key | Uses the Cerebras OpenAI-compatible endpoint. |
@@ -899,7 +900,7 @@ Optional repository variables:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `STEMCODE_PROVIDER` | `openai` | `openai`, `openai-compatible`, `google-ai-studio`, `anthropic`, `anthropic-claude-account`, `github-copilot`, `openrouter`, `kilo-code`, `cerebras`, `groq`, `ollama`, or `ollama-cloud`. |
+| `STEMCODE_PROVIDER` | `openai` | `openai`, `openai-compatible`, `google-ai-studio`, `anthropic`, `anthropic-claude-account`, `github-copilot`, `openrouter`, `trustedrouter`, `kilo-code`, `cerebras`, `groq`, `ollama`, or `ollama-cloud`. |
 | `STEMCODE_MODEL` | `gpt-5.4` | Preferred model id for the review run. |
 | `STEMCODE_BASE_URL` | empty | Required only when `STEMCODE_PROVIDER` is `openai-compatible`. |
 | `STEMCODE_THINKING` | `off` | `on` or `off`. |
@@ -1066,6 +1067,7 @@ The desktop app keeps the existing thinking toggle and also exposes a reasoning 
 | Gemini | `thinkingConfig.thinkingLevel` or `thinkingConfig.thinkingBudget` | Gemini 3-style and Gemini 2.5-style models differ. |
 | xAI Grok and other OpenAI-compatible providers | `reasoning_effort` or Responses-compatible `reasoning.effort` when supported | Capability depends on the upstream provider and model. |
 | OpenRouter | Unified `reasoning` object | Supports effort mapping and safe replay of provider-approved reasoning metadata. |
+| TrustedRouter | `reasoning_effort` | Sent as `low`, `medium` or `high` for every model; omitted when thinking is off. |
 
 StemCode keeps final answers separate from reasoning output. When thinking output is disabled, StemCode still shows the final answer and suppresses reasoning blocks.
 

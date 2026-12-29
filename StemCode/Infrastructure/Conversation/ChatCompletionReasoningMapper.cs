@@ -62,6 +62,8 @@ internal static partial class ChatCompletionReasoningMapper
             ProviderKind.DeepSeek => MapDeepSeek(enabled, effort),
             ProviderKind.Cerebras => MapCerebras(family, enabled, effort),
             ProviderKind.Groq => MapGroq(family, enabled, effort),
+            // TrustedRouter takes reasoning_effort for every family and maps it per model.
+            ProviderKind.TrustedRouter => MapUnknown(providerKind, enabled, effort),
             _ => MapByFamily(providerKind, family, model, enabled, effort)
         };
     }
