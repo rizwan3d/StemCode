@@ -27,6 +27,10 @@ public sealed class StemCodeClientBuilder
     private readonly List<IAgentProfile> _customProfiles = [];
     private readonly List<Func<ConversationProviderRequest, ConversationProviderRequest>> _requestTransforms = [];
     private readonly List<Action<PreparedRequestMetadata>> _requestDiagnostics = [];
+    private readonly List<StemAgentMiddleware> _agentMiddleware = [];
+    private readonly List<StemModelMiddleware> _modelMiddleware = [];
+    private readonly List<StemToolMiddleware> _toolMiddleware = [];
+    private readonly List<StemResponseMiddleware> _responseMiddleware = [];
 
     private AgentProviderProfile? _explicitProfile;
     private ProviderKind? _providerKind;
@@ -336,6 +340,49 @@ public sealed class StemCodeClientBuilder
         return this;
     }
 
+    /// <summary>
+    /// Adds middleware around each agent run (see <see cref="BuildAgent"/>). The
+    /// first one added runs outermost. It can rewrite the request, swap the
+    /// session, short-circuit, retry, or post-process the response.
+    /// </summary>
+    public StemCodeClientBuilder UseAgentMiddleware(StemAgentMiddleware middleware)
+    {
+        ArgumentNullException.ThrowIfNull(middleware);
+        _agentMiddleware.Add(middleware);
+        return this;
+    }
+
+    /// <summary>
+    /// Adds middleware around every model call made by clients and agents built
+    /// here, including title generation. It sees the final provider request and
+    /// can rewrite it, short-circuit with its own payload, cache, or retry.
+    /// </summary>
+    public StemCodeClientBuilder UseModelMiddleware(StemModelMiddleware middleware)
+    {
+        ArgumentNullException.ThrowIfNull(middleware);
+        _modelMiddleware.Add(middleware);
+        return this;
+    }
+
+    /// <summary>
+    /// Adds middleware around every tool call. It runs after permission checks
+    /// have allowed the call and can audit, deny, rewrite arguments, or replace the result.
+    /// </summary>
+    public StemCodeClientBuilder UseToolMiddleware(StemToolMiddleware middleware)
+    {
+        ArgumentNullException.ThrowIfNull(middleware);
+        _toolMiddleware.Add(middleware);
+        return this;
+    }
+
+    /// <summary>Adds a transform applied, in order, to the final response of each agent run.</summary>
+    public StemCodeClientBuilder UseResponseMiddleware(StemResponseMiddleware middleware)
+    {
+        ArgumentNullException.ThrowIfNull(middleware);
+        _responseMiddleware.Add(middleware);
+        return this;
+    }
+
     /// <summary>Registers a custom tool instance the agent can call.</summary>
     public StemCodeClientBuilder AddTool(ITool tool)
     {
@@ -442,7 +489,12 @@ public sealed class StemCodeClientBuilder
     public StemCodeAgent BuildAgent(string? name = null, string? id = null, string? description = null)
     {
         ValidateProvider();
-        return new StemCodeAgent(Clone(), name, id, description);
+        return new StemCodeAgent(
+            Clone(),
+            name,
+            id,
+            description,
+            new StemAgentMiddlewarePipeline(_agentMiddleware, _responseMiddleware));
     }
 
     /// <summary>Validates the configuration and creates a ready-to-initialize client.</summary>
@@ -461,6 +513,8 @@ public sealed class StemCodeClientBuilder
             ReasoningEffort: _reasoningEffort,
             ActiveProviderName: providerName);
 
+        StemModelMiddleware[] modelMiddleware = [.. _modelMiddleware];
+        StemToolMiddleware[] toolMiddleware = [.. _toolMiddleware];
         Action<IServiceCollection> configureServices = services =>
         {
             services.AddSingleton<IAgentConfigurationStore>(new InMemoryAgentConfigurationStore(configuration));
@@ -547,6 +601,24 @@ public sealed class StemCodeClientBuilder
             {
                 userConfigure(services);
             }
+
+            // Middleware wraps whatever implementation won, including user overrides.
+            if (modelMiddleware.Length > 0)
+            {
+                ServiceDecoration.Decorate<IConversationProviderClient>(
+                    services,
+                    (serviceProvider, inner) => new MiddlewareConversationProviderClient(
+                        inner,
+                        serviceProvider.GetRequiredService<IConversationResponseMapper>(),
+                        modelMiddleware));
+            }
+
+            if (toolMiddleware.Length > 0)
+            {
+                ServiceDecoration.Decorate<IToolInvoker>(
+                    services,
+                    (_, inner) => new MiddlewareToolInvoker(inner, toolMiddleware));
+            }
         };
 
         BackendRuntimeArguments runtimeArguments = BackendRuntimeArguments.Parse(BuildArgs());
@@ -607,6 +679,10 @@ public sealed class StemCodeClientBuilder
         copy._customProfiles.AddRange(_customProfiles);
         copy._requestTransforms.AddRange(_requestTransforms);
         copy._requestDiagnostics.AddRange(_requestDiagnostics);
+        copy._agentMiddleware.AddRange(_agentMiddleware);
+        copy._modelMiddleware.AddRange(_modelMiddleware);
+        copy._toolMiddleware.AddRange(_toolMiddleware);
+        copy._responseMiddleware.AddRange(_responseMiddleware);
         return copy;
     }
 

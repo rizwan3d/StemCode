@@ -3,7 +3,7 @@ using System.Text.Json.Serialization.Metadata;
 namespace StemCode.Sdk;
 
 /// <summary>Convenience helpers for <see cref="IStemAgent"/>.</summary>
-public static class StemAgentExtensions
+public static partial class StemAgentExtensions
 {
     /// <summary>
     /// Runs a request whose answer must be a <typeparamref name="T"/>. A JSON

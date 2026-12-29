@@ -18,8 +18,9 @@ public sealed class StemCodeAgent : StemAgentBase
         StemCodeClientBuilder template,
         string? name,
         string? id,
-        string? description)
-        : base(name ?? "StemCode", id, description)
+        string? description,
+        StemAgentMiddlewarePipeline? pipeline = null)
+        : base(name ?? "StemCode", id, description, pipeline)
     {
         _template = template ?? throw new ArgumentNullException(nameof(template));
     }

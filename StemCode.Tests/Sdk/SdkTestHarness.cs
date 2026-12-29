@@ -69,13 +69,74 @@ internal sealed class FakeProviderClient : IConversationProviderClient
         }
 
         string text = _reply(request);
-        string json = "{\"id\":\"r1\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":" +
-            System.Text.Json.JsonSerializer.Serialize(text) + "}}]}";
-        return Task.FromResult(new ConversationProviderPayload(request.ProviderProfile.ProviderKind, json, "r1"));
+        return Task.FromResult(CreatePayload(request.ProviderProfile.ProviderKind, text));
+    }
+
+    /// <summary>A reply that makes the fake model call <paramref name="toolName"/> instead of answering.</summary>
+    public static string ToolCallReply(string toolName, string argumentsJson = "{}")
+    {
+        return ToolPrefix + toolName + "|" + argumentsJson;
+    }
+
+    public static ConversationProviderPayload CreatePayload(ProviderKind providerKind, string text)
+    {
+        string message = text.StartsWith(ToolPrefix, StringComparison.Ordinal)
+            ? CreateToolCallMessage(text[ToolPrefix.Length..])
+            : "{\"role\":\"assistant\",\"content\":" + System.Text.Json.JsonSerializer.Serialize(text) + "}";
+        string json = "{\"id\":\"r1\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":" + message + "}]}";
+        return new ConversationProviderPayload(providerKind, json, "r1");
+    }
+
+    private const string ToolPrefix = "@tool:";
+
+    private static string CreateToolCallMessage(string spec)
+    {
+        string[] parts = spec.Split('|', 2);
+        return "{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_" + Guid.NewGuid().ToString("N")[..8] +
+            "\",\"type\":\"function\",\"function\":{\"name\":" + System.Text.Json.JsonSerializer.Serialize(parts[0]) +
+            ",\"arguments\":" + System.Text.Json.JsonSerializer.Serialize(parts[1]) + "}}]}";
+    }
+
+    public static bool HasToolResult(ConversationProviderRequest request)
+    {
+        return request.Messages.Any(message => message.Role == "tool");
     }
 
     public static string LastUserText(ConversationProviderRequest request)
     {
         return request.Messages.LastOrDefault(message => message.Role == "user")?.Content ?? string.Empty;
     }
+}
+
+/// <summary>A trivial tool that counts how often it really ran.</summary>
+internal sealed class ProbeTool : ITool
+{
+    private int _executions;
+
+    public string Name => "sdk_probe";
+
+    public string Description => "Returns a fixed value. Used by SDK tests.";
+
+    public string PermissionRequirements => "{\"approvalMode\":\"Automatic\",\"toolTags\":[\"read\"]}";
+
+    public string Schema => "{\"type\":\"object\",\"properties\":{}}";
+
+    public int Executions => Volatile.Read(ref _executions);
+
+    public Task<ToolResult> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _executions);
+        return Task.FromResult(ToolResult.Success("probe ran", "{\"value\":42}"));
+    }
+
+    public static AgentProfile Profile => new()
+    {
+        Name = "probe-profile",
+        Description = "Allows only the probe tool.",
+        EnabledTools = new HashSet<string>(StringComparer.Ordinal) { "sdk_probe" },
+        PermissionIntent = new AgentProfilePermissionOverlay(
+            AgentProfileEditMode.ReadOnly,
+            AgentProfileShellMode.SafeInspectionOnly,
+            "Test profile.")
+    };
 }

@@ -7,8 +7,20 @@ namespace StemCode.Sdk;
 /// </summary>
 public abstract class StemAgentBase : IStemAgent
 {
+    private readonly StemAgentMiddlewarePipeline? _pipeline;
+
     protected StemAgentBase(string? name = null, string? id = null, string? description = null)
+        : this(name, id, description, pipeline: null)
     {
+    }
+
+    private protected StemAgentBase(
+        string? name,
+        string? id,
+        string? description,
+        StemAgentMiddlewarePipeline? pipeline)
+    {
+        _pipeline = pipeline is { IsEmpty: false } ? pipeline : null;
         Id = string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N") : id.Trim();
         Name = string.IsNullOrWhiteSpace(name) ? GetType().Name : name.Trim();
         Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
@@ -22,13 +34,25 @@ public abstract class StemAgentBase : IStemAgent
 
     public abstract ValueTask<StemSession> CreateSessionAsync(CancellationToken cancellationToken = default);
 
-    public async Task<StemResponse> RunAsync(
+    public Task<StemResponse> RunAsync(
         StemRequest request,
         StemSession? session = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        return _pipeline is null
+            ? RunDirectAsync(request, session, cancellationToken)
+            : _pipeline.ExecuteAsync(
+                new StemAgentRunContext(this, request, session, cancellationToken),
+                context => RunDirectAsync(context.Request, context.Session, context.CancellationToken));
+    }
+
+    private async Task<StemResponse> RunDirectAsync(
+        StemRequest request,
+        StemSession? session,
+        CancellationToken cancellationToken)
+    {
         if (session is not null)
         {
             EnsureOwned(session);
