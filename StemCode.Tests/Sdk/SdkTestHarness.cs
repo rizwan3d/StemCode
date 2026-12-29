@@ -109,7 +109,7 @@ internal sealed class FakeProviderClient : IConversationProviderClient
 }
 
 /// <summary>A trivial tool that counts how often it really ran.</summary>
-internal sealed class ProbeTool : ITool
+internal sealed class ProbeTool(bool requireApproval = false) : ITool
 {
     private int _executions;
 
@@ -117,7 +117,9 @@ internal sealed class ProbeTool : ITool
 
     public string Description => "Returns a fixed value. Used by SDK tests.";
 
-    public string PermissionRequirements => "{\"approvalMode\":\"Automatic\",\"toolTags\":[\"read\"]}";
+    public string PermissionRequirements => requireApproval
+        ? "{\"approvalMode\":\"RequireApproval\",\"toolTags\":[\"external\"]}"
+        : "{\"approvalMode\":\"Automatic\",\"toolTags\":[\"read\"]}";
 
     public string Schema => "{\"type\":\"object\",\"properties\":{}}";
 

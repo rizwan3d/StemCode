@@ -52,6 +52,7 @@ public sealed class StemCodeClientBuilder
     private bool _disableEventLogging;
     private string _appSurface = BackendRuntimeOptions.SdkSurface;
     private IAgentInteractionHandler? _interactionHandler;
+    private StemToolApprovalHandler? _toolApprovalHandler;
     private ConversationSectionSnapshot? _seedSnapshot;
 
     // --- Providers -------------------------------------------------------
@@ -365,8 +366,9 @@ public sealed class StemCodeClientBuilder
     }
 
     /// <summary>
-    /// Adds middleware around every tool call. It runs after permission checks
-    /// have allowed the call and can audit, deny, rewrite arguments, or replace the result.
+    /// Adds middleware around every tool call. It runs before permission checks,
+    /// approval, hooks, and the tool itself, and can audit, deny, rewrite
+    /// arguments, or replace the result.
     /// </summary>
     public StemCodeClientBuilder UseToolMiddleware(StemToolMiddleware middleware)
     {
@@ -432,6 +434,19 @@ public sealed class StemCodeClientBuilder
     {
         ArgumentNullException.ThrowIfNull(interactionHandler);
         _interactionHandler = interactionHandler;
+        return this;
+    }
+
+    /// <summary>
+    /// Supplies the decision for tool calls whose permission policy requires
+    /// approval, instead of the interactive approval prompt. Not consulted for
+    /// calls that are allowed or denied outright, or when
+    /// <see cref="AutoApproveTools"/> is set.
+    /// </summary>
+    public StemCodeClientBuilder UseToolApproval(StemToolApprovalHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        _toolApprovalHandler = handler;
         return this;
     }
 
@@ -581,6 +596,12 @@ public sealed class StemCodeClientBuilder
                     new SdkConversationRequestTransformer(_requestTransforms, _requestDiagnostics));
             }
 
+            if (_toolApprovalHandler is not null)
+            {
+                services.AddSingleton<IPermissionApprovalPrompt>(
+                    new DelegatePermissionApprovalPrompt(_toolApprovalHandler));
+            }
+
             foreach (ITool tool in _toolInstances)
             {
                 services.AddSingleton(tool);
@@ -668,6 +689,7 @@ public sealed class StemCodeClientBuilder
             _disableEventLogging = _disableEventLogging,
             _appSurface = _appSurface,
             _interactionHandler = _interactionHandler,
+            _toolApprovalHandler = _toolApprovalHandler,
             _seedSnapshot = _seedSnapshot
         };
         copy._toolInstances.AddRange(_toolInstances);
