@@ -41,6 +41,89 @@ public abstract class StemAgentBase : IStemAgent
         return await RunWithSessionAsync(request, temporary, cancellationToken).ConfigureAwait(false);
     }
 
+    public async ValueTask<string> SerializeSessionAsync(
+        StemSession session,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        EnsureOwned(session);
+
+        using IDisposable lease = await session.AcquireRunAsync(cancellationToken).ConfigureAwait(false);
+        string? state = await SerializeSessionStateAsync(session, cancellationToken).ConfigureAwait(false);
+        return StemSessionEnvelope.Serialize(new StemSessionEnvelope(
+            StemSessionEnvelope.CurrentVersion,
+            GetType().FullName ?? GetType().Name,
+            Name,
+            session.Id,
+            new Dictionary<string, string>(session.Metadata, StringComparer.Ordinal),
+            state));
+    }
+
+    public async ValueTask<StemSession> DeserializeSessionAsync(
+        string serializedSession,
+        CancellationToken cancellationToken = default)
+    {
+        StemSessionEnvelope envelope = StemSessionEnvelope.Deserialize(serializedSession);
+        string agentType = GetType().FullName ?? GetType().Name;
+        if (!string.Equals(envelope.AgentType, agentType, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"The session was serialized by '{envelope.AgentType}', not '{agentType}'.",
+                nameof(serializedSession));
+        }
+
+        return await RestoreAsync(envelope.SessionId, envelope, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask<StemSession> CloneSessionAsync(
+        StemSession session,
+        CancellationToken cancellationToken = default)
+    {
+        string serialized = await SerializeSessionAsync(session, cancellationToken).ConfigureAwait(false);
+        StemSessionEnvelope envelope = StemSessionEnvelope.Deserialize(serialized);
+        return await RestoreAsync(Guid.NewGuid().ToString("D"), envelope, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Returns the agent-specific state of a session, or null when the session
+    /// has none. The session is exclusively held while this runs.
+    /// </summary>
+    protected virtual ValueTask<string?> SerializeSessionStateAsync(
+        StemSession session,
+        CancellationToken cancellationToken)
+    {
+        return ValueTask.FromResult<string?>(null);
+    }
+
+    /// <summary>
+    /// Recreates a session from state returned by <see cref="SerializeSessionStateAsync"/>.
+    /// Override to support <see cref="DeserializeSessionAsync"/> and <see cref="CloneSessionAsync"/>.
+    /// </summary>
+    protected virtual ValueTask<StemSession> RestoreSessionAsync(
+        string sessionId,
+        string? state,
+        CancellationToken cancellationToken)
+    {
+        throw new NotSupportedException(
+            $"{GetType().Name} does not support restoring sessions. Override {nameof(RestoreSessionAsync)}.");
+    }
+
+    private async ValueTask<StemSession> RestoreAsync(
+        string sessionId,
+        StemSessionEnvelope envelope,
+        CancellationToken cancellationToken)
+    {
+        StemSession session = await RestoreSessionAsync(sessionId, envelope.State, cancellationToken)
+            .ConfigureAwait(false);
+        EnsureOwned(session);
+        foreach ((string key, string value) in envelope.Metadata)
+        {
+            session.Metadata[key] = value;
+        }
+
+        return session;
+    }
+
     /// <summary>Runs one request on a session this agent owns. The session is exclusively held.</summary>
     protected abstract Task<StemResponse> RunCoreAsync(
         StemRequest request,

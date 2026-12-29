@@ -1,4 +1,6 @@
+using System.Text.Json;
 using StemCode.Application.Models;
+using StemCode.Infrastructure.Storage;
 
 namespace StemCode.Sdk;
 
@@ -47,13 +49,7 @@ public sealed class StemCodeAgent : StemAgentBase
         StemSession session,
         CancellationToken cancellationToken)
     {
-        if (session is not StemCodeAgentSession agentSession)
-        {
-            throw new ArgumentException(
-                $"{nameof(StemCodeAgent)} requires a session it created.",
-                nameof(session));
-        }
-
+        StemCodeAgentSession agentSession = AsAgentSession(session);
         StemCodeClient client = await EnsureClientAsync(agentSession, cancellationToken).ConfigureAwait(false);
         StemRunOptions options = request.Options ?? new StemRunOptions();
 
@@ -120,6 +116,80 @@ public sealed class StemCodeAgent : StemAgentBase
 
             agentSession.Snapshot = client.CaptureSnapshot();
         }
+    }
+
+    protected override ValueTask<string?> SerializeSessionStateAsync(
+        StemSession session,
+        CancellationToken cancellationToken)
+    {
+        StemCodeAgentSession agentSession = AsAgentSession(session);
+        return ValueTask.FromResult<string?>(JsonSerializer.Serialize(
+            agentSession.Snapshot,
+            ConversationSectionStorageJsonContext.Default.ConversationSectionSnapshot));
+    }
+
+    protected override ValueTask<StemSession> RestoreSessionAsync(
+        string sessionId,
+        string? state,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(state))
+        {
+            throw new ArgumentException("The serialized session has no conversation state.", nameof(state));
+        }
+
+        ConversationSectionSnapshot snapshot;
+        try
+        {
+            snapshot = JsonSerializer.Deserialize(
+                    state,
+                    ConversationSectionStorageJsonContext.Default.ConversationSectionSnapshot)
+                ?? throw new ArgumentException("The serialized session has no conversation state.", nameof(state));
+        }
+        catch (JsonException exception)
+        {
+            throw new ArgumentException("The serialized session state is not valid.", nameof(state), exception);
+        }
+
+        if (!string.Equals(snapshot.SectionId, sessionId, StringComparison.Ordinal))
+        {
+            snapshot = WithSectionId(snapshot, sessionId);
+        }
+
+        return ValueTask.FromResult<StemSession>(new StemCodeAgentSession(Id, client: null, info: null, snapshot));
+    }
+
+    private static StemCodeAgentSession AsAgentSession(StemSession session)
+    {
+        return session as StemCodeAgentSession
+            ?? throw new ArgumentException(
+                $"{nameof(StemCodeAgent)} requires a session it created.",
+                nameof(session));
+    }
+
+    private static ConversationSectionSnapshot WithSectionId(ConversationSectionSnapshot source, string sectionId)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return new ConversationSectionSnapshot(
+            sectionId,
+            source.Title,
+            now,
+            now,
+            source.ProviderProfile,
+            source.ActiveModelId,
+            source.AvailableModelIds,
+            source.Turns,
+            source.TotalEstimatedOutputTokens,
+            source.PendingExecutionPlan,
+            source.AgentProfileName,
+            source.ReasoningEffort,
+            source.ThinkingMode,
+            source.SessionState,
+            source.WorkspacePath,
+            source.ModelContextWindowTokens,
+            source.ModelContextMetadata,
+            source.ActiveProviderName,
+            parentSessionId: null);
     }
 
     private async Task<StemCodeClient> EnsureClientAsync(

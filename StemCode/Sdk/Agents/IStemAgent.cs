@@ -32,4 +32,25 @@ public interface IStemAgent
         StemRequest request,
         StemSession? session = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Serializes a session (conversation and metadata) to a portable JSON
+    /// string. Waits for any in-flight run on the session to finish first.
+    /// </summary>
+    ValueTask<string> SerializeSessionAsync(
+        StemSession session,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Restores a session produced by <see cref="SerializeSessionAsync"/>.</summary>
+    ValueTask<StemSession> DeserializeSessionAsync(
+        string serializedSession,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Creates an independent copy of a session under a new id. Runs on the
+    /// copy never affect the original, and vice versa.
+    /// </summary>
+    ValueTask<StemSession> CloneSessionAsync(
+        StemSession session,
+        CancellationToken cancellationToken = default);
 }
