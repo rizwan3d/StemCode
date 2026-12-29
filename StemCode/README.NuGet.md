@@ -159,3 +159,53 @@ StemCodeClient client = StemCodeClient.CreateBuilder()
 
 The CLI and desktop apps continue to use the same core through their existing
 entry points; the SDK is an additive layer on top.
+
+## builder capabilities
+
+### Provider configuration
+- UseAnthropic
+- UseOpenAi
+- UseGoogleAiStudio
+- UseOpenRouter
+- UseDeepSeek
+- UseGroq
+- UseCerebras
+- UseOllama
+- UseLmStudio
+- UseOpenAiCompatible
+- UseProvider
+### Agent configuration
+- WithModel
+- WithWorkspace
+- WithProfile
+- UseProfile
+- WithoutProfile
+- WithoutTools
+- UseBuildTool
+- WithThinkingMode
+- WithThinkingEnabled
+- WithReasoningEffort
+- WithSystemPrompt
+- WithExactSystemPrompt
+- UseStemCodeSystemPrompt
+- WithoutSystemPrompt
+### Session and persistence
+- ResumeSession
+- UseInMemoryStorage
+- DisableConversationPersistence
+- DisableEventLogging
+### Extensibility
+- ConfigureRequest
+- OnRequestPrepared
+- AddTool(ITool)
+- AddTool(Func<IServiceProvider, ITool>)
+- AddToolProvider(IDynamicToolProvider)
+- AddMcpServer
+- ConfigureServices
+- UseInteractionHandler
+### Observability
+- WithLogging
+- WithOpenTelemetryTracing
+- EnableProductTelemetry
+### Construction
+- Build
