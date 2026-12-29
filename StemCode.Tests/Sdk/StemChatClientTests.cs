@@ -91,6 +91,27 @@ public sealed class StemChatClientTests
     }
 
     [Fact]
+    public async Task AgentResponse_Should_CarryStreamedReasoning()
+    {
+        FakeChatClient chat = new((_, _) => new ChatResponse(new ChatMessage(ChatRole.Assistant,
+        [
+            new TextReasoningContent("weighing options"),
+            new TextContent("answer")
+        ])));
+        IStemAgent agent = StemCodeClient.CreateBuilder()
+            .UseChatClient(chat)
+            .UseInMemoryStorage()
+            .WithWorkspace(Path.GetTempPath())
+            .WithThinkingEnabled(true)
+            .BuildAgent();
+
+        StemResponse response = await agent.RunAsync("go");
+
+        response.Text.Should().Be("answer");
+        response.Reasoning.Should().Be("weighing options");
+    }
+
+    [Fact]
     public async Task ModelMiddleware_Should_WrapTheChatClient()
     {
         FakeChatClient chat = new((_, _) => Reply("from chat"));

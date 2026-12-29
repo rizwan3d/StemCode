@@ -66,6 +66,17 @@ public sealed class StemCodeAgent : StemAgentBase
             client.AssistantMessageChunkReceived += chunkHandler;
         }
 
+        // The turn result only sometimes carries reasoning; the progress events always do.
+        System.Text.StringBuilder streamedReasoning = new();
+        EventHandler<Events.AssistantReasoningEventArgs> reasoningHandler = (_, e) =>
+        {
+            lock (streamedReasoning)
+            {
+                streamedReasoning.Append(e.ReasoningText);
+            }
+        };
+        client.ReasoningReceived += reasoningHandler;
+
         try
         {
             using IDisposable overrides = client.ApplyRunOverrides(
@@ -101,15 +112,25 @@ public sealed class StemCodeAgent : StemAgentBase
                 text = validation.NormalizedJson!;
             }
 
+            string? reasoning = result.ReasoningText;
+            if (string.IsNullOrWhiteSpace(reasoning))
+            {
+                lock (streamedReasoning)
+                {
+                    reasoning = streamedReasoning.Length == 0 ? null : streamedReasoning.ToString().Trim();
+                }
+            }
+
             return new StemResponse(text)
             {
-                Reasoning = result.ReasoningText,
+                Reasoning = reasoning,
                 Usage = StemUsage.FromMetrics(result.Metrics),
                 TurnResult = result
             };
         }
         finally
         {
+            client.ReasoningReceived -= reasoningHandler;
             if (chunkHandler is not null)
             {
                 client.AssistantMessageChunkReceived -= chunkHandler;
