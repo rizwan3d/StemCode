@@ -139,6 +139,21 @@ public sealed class StemCodeClient : IAsyncDisposable
         await _backend.DisposeAsync().ConfigureAwait(false);
     }
 
+    /// <summary>Captures the live conversation as a portable section snapshot.</summary>
+    internal ConversationSectionSnapshot CaptureSnapshot()
+    {
+        EnsureInitialized();
+        return _backend.CreateSectionSnapshot();
+    }
+
+    /// <summary>Applies per-run model/reasoning overrides until the returned scope is disposed.</summary>
+    internal IDisposable ApplyRunOverrides(string? modelId, string? reasoningEffort, string? thinkingMode)
+    {
+        EnsureInitialized();
+        using IDisposable? workspace = EnterWorkspace();
+        return _backend.ApplyRunOverrides(modelId, reasoningEffort, thinkingMode);
+    }
+
     internal void RaiseReasoning(string reasoningText)
     {
         ReasoningReceived?.Invoke(this, new AssistantReasoningEventArgs(reasoningText));

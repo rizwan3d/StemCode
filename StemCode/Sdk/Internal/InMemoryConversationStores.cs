@@ -8,6 +8,18 @@ internal sealed class InMemoryConversationSectionStore : IConversationSectionSto
 {
     private readonly ConcurrentDictionary<string, ConversationSectionSnapshot> _snapshots = new(StringComparer.Ordinal);
 
+    public InMemoryConversationSectionStore()
+    {
+    }
+
+    public InMemoryConversationSectionStore(ConversationSectionSnapshot? seed)
+    {
+        if (seed is not null)
+        {
+            _snapshots[seed.SectionId] = seed;
+        }
+    }
+
     public Task<ConversationSectionSnapshot?> LoadAsync(string sectionId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

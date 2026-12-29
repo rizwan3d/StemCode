@@ -388,6 +388,66 @@ public sealed class StemCodeBackend : IStemCodeBackend
             cancellationToken);
     }
 
+    /// <summary>Captures the live session as a portable section snapshot.</summary>
+    internal ConversationSectionSnapshot CreateSectionSnapshot()
+    {
+        ReplSessionContext session = _session
+            ?? throw new InvalidOperationException("StemCode backend has not been initialized.");
+        return session.CreateSectionSnapshot(DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// Applies per-run model and reasoning overrides to the live session and
+    /// returns a scope that restores the previous values when disposed.
+    /// </summary>
+    internal IDisposable ApplyRunOverrides(
+        string? modelId,
+        string? reasoningEffort,
+        string? thinkingMode)
+    {
+        ReplSessionContext session = _session
+            ?? throw new InvalidOperationException("StemCode backend has not been initialized.");
+
+        string previousModelId = session.ActiveModelId;
+        string? previousEffort = session.ReasoningEffort;
+        string previousThinking = session.ThinkingMode;
+
+        if (!string.IsNullOrWhiteSpace(modelId))
+        {
+            ApplyModelOverride(session, modelId);
+        }
+
+        if (thinkingMode is not null || reasoningEffort is not null)
+        {
+            ReasoningOptions normalized = ReasoningOptions.Create(
+                thinkingMode ?? previousThinking,
+                reasoningEffort ?? previousEffort);
+            session.SetThinkingMode(normalized.ThinkingMode);
+            session.SetReasoningEffort(normalized.ReasoningEffort);
+        }
+
+        return new RunOverrideScope(() =>
+        {
+            if (!string.Equals(session.ActiveModelId, previousModelId, StringComparison.Ordinal))
+            {
+                session.SetActiveModel(previousModelId);
+            }
+
+            session.SetThinkingMode(previousThinking);
+            session.SetReasoningEffort(previousEffort);
+        });
+    }
+
+    private sealed class RunOverrideScope(Action restore) : IDisposable
+    {
+        private Action? _restore = restore;
+
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref _restore, null)?.Invoke();
+        }
+    }
+
     public IReadOnlyList<McpPromptDescriptor> ListMcpPrompts()
     {
         return _host?.Services.GetService<IMcpPromptService>()?.ListPrompts() ?? [];

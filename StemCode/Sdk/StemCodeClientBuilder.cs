@@ -48,6 +48,7 @@ public sealed class StemCodeClientBuilder
     private bool _disableEventLogging;
     private string _appSurface = BackendRuntimeOptions.SdkSurface;
     private IAgentInteractionHandler? _interactionHandler;
+    private ConversationSectionSnapshot? _seedSnapshot;
 
     // --- Providers -------------------------------------------------------
 
@@ -432,14 +433,22 @@ public sealed class StemCodeClientBuilder
 
     // --- Build -----------------------------------------------------------
 
+    /// <summary>
+    /// Builds an <see cref="IStemAgent"/> from this configuration. Every session
+    /// the agent creates runs on its own isolated client, so sessions never share
+    /// conversation state and can run concurrently. The configuration is copied:
+    /// later changes to this builder do not affect the agent.
+    /// </summary>
+    public StemCodeAgent BuildAgent(string? name = null, string? id = null, string? description = null)
+    {
+        ValidateProvider();
+        return new StemCodeAgent(Clone(), name, id, description);
+    }
+
     /// <summary>Validates the configuration and creates a ready-to-initialize client.</summary>
     public StemCodeClient Build()
     {
-        if (_explicitProfile is null && _providerKind is null)
-        {
-            throw new InvalidOperationException(
-                "A provider must be configured. Call one of the Use* methods (for example UseAnthropic, UseOpenAi, or UseProvider) before Build().");
-        }
+        ValidateProvider();
 
         AgentProviderProfile profile = _explicitProfile
             ?? new AgentProviderProfile(_providerKind!.Value, _baseUrl, _openAiTransport);
@@ -499,9 +508,10 @@ public sealed class StemCodeClientBuilder
                         : new BuiltInAgentProfileResolver(),
                     sdkProfiles));
 
-            if (_useInMemoryStorage)
+            if (_useInMemoryStorage || _seedSnapshot is not null)
             {
-                services.AddSingleton<IConversationSectionStore, InMemoryConversationSectionStore>();
+                services.AddSingleton<IConversationSectionStore>(
+                    new InMemoryConversationSectionStore(_seedSnapshot));
                 services.AddSingleton<ISessionStore, InMemorySessionStore>();
             }
 
@@ -547,6 +557,66 @@ public sealed class StemCodeClientBuilder
             configureServices);
 
         return new StemCodeClient(backend, _interactionHandler, _workspace);
+    }
+
+    /// <summary>
+    /// Creates a client that resumes the given snapshot from an isolated
+    /// in-memory store. Used by <see cref="StemCodeAgent"/> sessions.
+    /// </summary>
+    internal StemCodeClient BuildForSnapshot(ConversationSectionSnapshot? snapshot)
+    {
+        StemCodeClientBuilder copy = Clone();
+        copy._useInMemoryStorage = true;
+        copy._seedSnapshot = snapshot;
+        copy._sectionId = snapshot?.SectionId;
+        return copy.Build();
+    }
+
+    internal StemCodeClientBuilder Clone()
+    {
+        StemCodeClientBuilder copy = new()
+        {
+            _explicitProfile = _explicitProfile,
+            _providerKind = _providerKind,
+            _baseUrl = _baseUrl,
+            _openAiTransport = _openAiTransport,
+            _apiKey = _apiKey,
+            _model = _model,
+            _workspace = _workspace,
+            _profileName = _profileName,
+            _thinkingMode = _thinkingMode,
+            _reasoningEffort = _reasoningEffort,
+            _sectionId = _sectionId,
+            _systemPromptMode = _systemPromptMode,
+            _systemPrompt = _systemPrompt,
+            _autoApproveTools = _autoApproveTools,
+            _productTelemetryEnabled = _productTelemetryEnabled,
+            _openTelemetryTracingEnabled = _openTelemetryTracingEnabled,
+            _useInMemoryStorage = _useInMemoryStorage,
+            _disableEventLogging = _disableEventLogging,
+            _appSurface = _appSurface,
+            _interactionHandler = _interactionHandler,
+            _seedSnapshot = _seedSnapshot
+        };
+        copy._toolInstances.AddRange(_toolInstances);
+        copy._toolFactories.AddRange(_toolFactories);
+        copy._toolProviders.AddRange(_toolProviders);
+        copy._mcpServers.AddRange(_mcpServers);
+        copy._serviceConfigurations.AddRange(_serviceConfigurations);
+        copy._loggingConfigurations.AddRange(_loggingConfigurations);
+        copy._customProfiles.AddRange(_customProfiles);
+        copy._requestTransforms.AddRange(_requestTransforms);
+        copy._requestDiagnostics.AddRange(_requestDiagnostics);
+        return copy;
+    }
+
+    private void ValidateProvider()
+    {
+        if (_explicitProfile is null && _providerKind is null)
+        {
+            throw new InvalidOperationException(
+                "A provider must be configured. Call one of the Use* methods (for example UseAnthropic, UseOpenAi, or UseProvider) before Build().");
+        }
     }
 
     private StemCodeClientBuilder SetProvider(
