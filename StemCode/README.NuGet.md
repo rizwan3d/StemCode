@@ -160,6 +160,214 @@ StemCodeClient client = StemCodeClient.CreateBuilder()
 The CLI and desktop apps continue to use the same core through their existing
 entry points; the SDK is an additive layer on top.
 
+## Agents and sessions
+
+`builder.BuildAgent()` returns an `IStemAgent`. Each session runs on its own
+client, so sessions are independent and can run at the same time. Pass a
+`StemRunOptions` on a `StemRequest` to change the model, reasoning effort,
+thinking or instructions for one run.
+
+```csharp
+using StemCode.Sdk;
+
+IStemAgent agent = StemCodeClient.CreateBuilder()
+    .UseAnthropic(apiKey, "claude-opus-4-8")
+    .BuildAgent(name: "reviewer");
+
+StemSession session = await agent.CreateSessionAsync();
+StemResponse first = await agent.RunAsync("Summarize this diff: ...", session);
+
+StemResponse second = await agent.RunAsync(
+    new StemRequest("Now list the risks.")
+    {
+        Options = new StemRunOptions { ReasoningEffort = ReasoningEffort.High }
+    },
+    session);
+
+Console.WriteLine(second.Text);       // also: Reasoning, Usage, SessionId
+```
+
+Write your own agent by deriving from `StemAgentBase` and implementing
+`CreateSessionAsync` and `RunCoreAsync`. Override `SerializeSessionStateAsync`
+and `RestoreSessionAsync` to support saving its sessions.
+
+### Typed output
+
+`RunAsync<T>` builds a JSON Schema from your type, checks the answer against
+it, asks the model to fix an answer that does not match (up to
+`StemRunOptions.MaxStructuredOutputAttempts`, default 3), and returns `T`. If
+the answer still does not match, it throws `StemStructuredOutputException`.
+
+```csharp
+using System.Text.Json.Serialization;
+
+public sealed record BugReport(string Title, string Severity, string[] Files);
+
+[JsonSerializable(typeof(BugReport))]
+internal partial class AppJson : JsonSerializerContext;
+
+StemResponse<BugReport> report = await agent.RunAsync(
+    new StemRequest("Describe the bug in the attached log."),
+    AppJson.Default.BugReport);
+
+Console.WriteLine(report.Value.Severity);
+```
+
+### Saving and resuming sessions
+
+Export a session to a string with `SerializeSessionAsync`, restore it with
+`DeserializeSessionAsync` (also in a new process), or copy it with
+`CloneSessionAsync`. Session stores keep the serialized text for you:
+`InMemoryStemSessionStore`, `FileStemSessionStore`, or your own
+`IStemSessionStore`.
+
+```csharp
+var store = new FileStemSessionStore("./sessions");
+
+await agent.SaveSessionAsync(session, store);
+
+// Later, possibly in another process:
+StemSession? restored = await agent.LoadSessionAsync(session.Id, store);
+StemSession branch = await agent.CloneSessionAsync(restored!);
+```
+
+## Middleware
+
+Middleware wraps the agent run, each model call, each tool call, or the final
+response. Register it on the builder:
+
+```csharp
+IStemAgent agent = StemCodeClient.CreateBuilder()
+    .UseAnthropic(apiKey, "claude-opus-4-8")
+    .UseBuildTool()
+    .UseAgentMiddleware(async (context, next) =>
+    {
+        Console.WriteLine($"Run: {context.Request.Prompt}");
+        return await next(context);
+    })
+    .UseModelMiddleware(async (context, next) =>
+    {
+        // Inspect or change context.Request before the provider call.
+        return await next(context);
+    })
+    .UseToolMiddleware(async (context, next) =>
+        context.ToolCall.Name == "file_delete"
+            ? context.Deny("Deleting files is disabled here.")
+            : await next(context))
+    .UseResponseMiddleware((context, response) =>
+        ValueTask.FromResult(response with { Text = response.Text.Trim() }))
+    .BuildAgent();
+```
+
+Agent and response middleware also work on any `IStemAgent`, including your own
+`StemAgentBase` subclasses, through `agent.AsBuilder()`:
+
+```csharp
+IStemAgent wrapped = myAgent.AsBuilder()
+    .UseAgentMiddleware(async (context, next) => await next(context))
+    .Build();
+```
+
+## Tool approval
+
+By default, tool calls that need approval show an interactive prompt.
+`UseToolApproval` hands that decision to your code:
+
+```csharp
+using StemCode.Application.Models;
+
+IStemAgent agent = StemCodeClient.CreateBuilder()
+    .UseAnthropic(apiKey, "claude-opus-4-8")
+    .UseBuildTool()
+    .UseToolApproval((request, cancellationToken) =>
+        ValueTask.FromResult(request.ToolName == "file_read"
+            ? PermissionApprovalChoice.AllowOnce
+            : PermissionApprovalChoice.DenyOnce))
+    .BuildAgent();
+```
+
+The handler receives the tool name, kind, tags, subjects and reason, and returns
+`AllowOnce`, `AllowForAgent`, `DenyOnce` or `DenyForAgent`.
+
+## Workflows
+
+`StemWorkflowBuilder` connects typed steps (`StemExecutor`) into a workflow.
+`AddExecutor` adds a sequential stage and `AddParallel` a concurrent one; the
+next `AddExecutor` after `AddParallel` receives all of their outputs. Agents
+become steps with `StemExecutor.FromAgent`. Edge types are checked when you
+add the edge, not at run time.
+
+```csharp
+using StemCode.Sdk;
+
+StemExecutor<string, string> clean =
+    StemExecutor.Create<string, string>("clean", text => text.Trim());
+
+StemWorkflow workflow = new StemWorkflowBuilder("review")
+    .AddExecutor(clean)
+    .AddParallel(
+        StemExecutor.FromAgent(securityAgent, "security"),
+        StemExecutor.FromAgent(styleAgent, "style"))
+    .AddExecutor(StemExecutor.Join<string, string>("merge",
+        (reviews, context, ct) => ValueTask.FromResult(string.Join("\n\n", reviews))))
+    .Build();
+
+StemWorkflowRunResult result = await workflow.RunAsync("  diff text  ");
+Console.WriteLine(result.GetOutput<string>());
+```
+
+For general graphs, use `SetStart`, `AddEdge` (with an optional condition),
+`AddFanOut` and `AddFanIn`. Edges can point back to earlier steps to form
+loops; `StemWorkflowRunOptions.MaxSupersteps` (default 100) caps the run.
+
+### Checkpoints and outside input
+
+The workflow saves a checkpoint after every round. Pass a
+`StemWorkflowRunOptions.CheckpointStore` to keep them, and resume with
+`ResumeAsync`. A step can pause the run to wait for outside input by calling
+`context.RequestInput(key, prompt)`; the run then returns
+`StemWorkflowRunStatus.Suspended` with the pending requests.
+
+```csharp
+StemExecutor<string, string> approve = StemExecutor.Create<string, string>(
+    "approve",
+    (draft, context, ct) =>
+    {
+        string answer = context.RequestInput("approval", $"Publish this?\n{draft}");
+        return ValueTask.FromResult(answer == "yes" ? draft : "rejected");
+    });
+
+StemWorkflowRunResult run = await workflow.RunAsync(input);
+
+if (run.Status == StemWorkflowRunStatus.Suspended)
+{
+    string serialized = workflow.SerializeCheckpoint(run.Checkpoint);
+    // ... collect the answer, possibly in another process ...
+    run = await workflow.ResumeAsync(
+        workflow.DeserializeCheckpoint(serialized),
+        new Dictionary<string, string> { ["approval"] = "yes" });
+}
+```
+
+## Microsoft.Extensions.AI interop
+
+`UseChatClient` sends every model call through a Microsoft.Extensions.AI
+`IChatClient` instead of a built-in provider, so any client from that ecosystem,
+with its own caching, telemetry or rate limiting, can drive the agent. Tool
+calls, streaming, reasoning and usage are mapped both ways. The model is the
+`modelId` you pass, else the client's default model.
+
+```csharp
+using Microsoft.Extensions.AI;
+
+IChatClient chatClient = /* any IChatClient */;
+
+IStemAgent agent = StemCodeClient.CreateBuilder()
+    .UseChatClient(chatClient, modelId: "my-model")
+    .UseBuildTool()
+    .BuildAgent();
+```
+
 ## builder capabilities
 
 ### Provider configuration
@@ -174,6 +382,7 @@ entry points; the SDK is an additive layer on top.
 - UseLmStudio
 - UseOpenAiCompatible
 - UseProvider
+- UseChatClient
 ### Agent configuration
 - WithModel
 - WithWorkspace
@@ -203,9 +412,16 @@ entry points; the SDK is an additive layer on top.
 - AddMcpServer
 - ConfigureServices
 - UseInteractionHandler
+- UseToolApproval
+### Middleware
+- UseAgentMiddleware
+- UseModelMiddleware
+- UseToolMiddleware
+- UseResponseMiddleware
 ### Observability
 - WithLogging
 - WithOpenTelemetryTracing
 - EnableProductTelemetry
 ### Construction
 - Build
+- BuildAgent
