@@ -37,7 +37,8 @@
     "build": "tsc -p tsconfig.json",
     "build:dotnet": "node scripts/build-dotnet.js",
     "prepack": "npm run build && npm run build:dotnet",
-    "test": "tsc -p tsconfig.json --noEmit"
+    "test": "tsc -p tsconfig.json --noEmit",
+    "test:live": "npm run build && node --test test/"
   },
   "engines": {
     "node": ">=18"

@@ -33,6 +33,9 @@ public sealed class StemWorkflowContext
     /// </summary>
     public ConcurrentDictionary<string, string> SharedState => _state.SharedState;
 
+    /// <summary>Answers supplied so far for <see cref="RequestInput"/>, by key. Used by the language bindings.</summary>
+    internal IReadOnlyDictionary<string, string> Responses => _state.Responses;
+
     /// <summary>
     /// Returns the external answer for <paramref name="key"/>. When none has
     /// been supplied yet, the workflow suspends: the run returns

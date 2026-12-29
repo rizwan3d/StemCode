@@ -104,6 +104,16 @@ public sealed class StemWorkflowBuilder
         return AddDirectEdge(from, to, value => value is T typed && condition(typed));
     }
 
+    /// <summary>
+    /// Conditional edge over untyped values, so the condition also sees null
+    /// outputs. Used by the language bindings, whose steps exchange JSON.
+    /// </summary>
+    internal StemWorkflowBuilder AddConditionalEdge(StemExecutor from, StemExecutor to, Func<object?, bool> condition)
+    {
+        ArgumentNullException.ThrowIfNull(condition);
+        return AddDirectEdge(from, to, condition);
+    }
+
     /// <summary>Sends every output of <paramref name="from"/> to each target; targets run concurrently.</summary>
     public StemWorkflowBuilder AddFanOut(StemExecutor from, params StemExecutor[] to)
     {

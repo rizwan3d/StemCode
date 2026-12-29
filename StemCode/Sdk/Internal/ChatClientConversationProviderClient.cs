@@ -180,7 +180,7 @@ internal sealed class ChatClientConversationProviderClient : IConversationProvid
         };
     }
 
-    private static Dictionary<string, object?> ParseArguments(string argumentsJson)
+    internal static Dictionary<string, object?> ParseArguments(string argumentsJson)
     {
         Dictionary<string, object?> arguments = new(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(argumentsJson))
@@ -303,7 +303,7 @@ internal sealed class ChatClientConversationProviderClient : IConversationProvid
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
-    private static string SerializeArguments(IDictionary<string, object?>? arguments)
+    internal static string SerializeArguments(IDictionary<string, object?>? arguments)
     {
         if (arguments is null || arguments.Count == 0)
         {
