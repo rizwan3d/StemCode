@@ -53,6 +53,7 @@ public sealed class StemCodeClientBuilder
     private string _appSurface = BackendRuntimeOptions.SdkSurface;
     private IAgentInteractionHandler? _interactionHandler;
     private StemToolApprovalHandler? _toolApprovalHandler;
+    private Microsoft.Extensions.AI.IChatClient? _chatClient;
     private ConversationSectionSnapshot? _seedSnapshot;
 
     // --- Providers -------------------------------------------------------
@@ -121,6 +122,27 @@ public sealed class StemCodeClientBuilder
         return SetProvider(ProviderKind.OpenAiCompatible, apiKey, baseUrl, model);
     }
 
+    /// <summary>
+    /// Sends every model call through a Microsoft.Extensions.AI
+    /// <see cref="Microsoft.Extensions.AI.IChatClient"/> instead of a built-in
+    /// provider transport, so any client from that ecosystem (with its own
+    /// middleware such as caching, telemetry, or rate limiting) can drive the
+    /// agent. Tool calls, streaming, reasoning, and usage are mapped both ways.
+    /// No network model discovery is performed: the model is
+    /// <paramref name="modelId"/>, else the client's default model id.
+    /// </summary>
+    public StemCodeClientBuilder UseChatClient(Microsoft.Extensions.AI.IChatClient chatClient, string? modelId = null)
+    {
+        ArgumentNullException.ThrowIfNull(chatClient);
+        string resolvedModel = Normalize(modelId)
+            ?? Normalize((chatClient.GetService(typeof(Microsoft.Extensions.AI.ChatClientMetadata)) as Microsoft.Extensions.AI.ChatClientMetadata)?.DefaultModelId)
+            ?? "chat-client";
+        SetProvider(ProviderKind.OpenAiCompatible, apiKey: "chat-client", baseUrl: "http://chat-client.invalid/v1", resolvedModel);
+        _model = resolvedModel;
+        _chatClient = chatClient;
+        return this;
+    }
+
     /// <summary>Use an explicitly constructed provider profile.</summary>
     public StemCodeClientBuilder UseProvider(
         AgentProviderProfile profile,
@@ -128,6 +150,7 @@ public sealed class StemCodeClientBuilder
         string? model = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        _chatClient = null;
         _explicitProfile = profile;
         _providerKind = profile.ProviderKind;
         _baseUrl = profile.BaseUrl;
@@ -596,6 +619,12 @@ public sealed class StemCodeClientBuilder
                     new SdkConversationRequestTransformer(_requestTransforms, _requestDiagnostics));
             }
 
+            if (_chatClient is not null)
+            {
+                services.AddSingleton<IConversationProviderClient>(new ChatClientConversationProviderClient(_chatClient));
+                services.AddSingleton<IModelDiscoveryService>(new ChatClientModelDiscoveryService(_model!));
+            }
+
             if (_toolApprovalHandler is not null)
             {
                 services.AddSingleton<IPermissionApprovalPrompt>(
@@ -690,6 +719,7 @@ public sealed class StemCodeClientBuilder
             _appSurface = _appSurface,
             _interactionHandler = _interactionHandler,
             _toolApprovalHandler = _toolApprovalHandler,
+            _chatClient = _chatClient,
             _seedSnapshot = _seedSnapshot
         };
         copy._toolInstances.AddRange(_toolInstances);
@@ -725,6 +755,7 @@ public sealed class StemCodeClientBuilder
         OpenAiTransport transport = OpenAiTransport.ChatCompletions)
     {
         _explicitProfile = null;
+        _chatClient = null;
         _providerKind = providerKind;
         _apiKey = Normalize(apiKey);
         _baseUrl = Normalize(baseUrl);
